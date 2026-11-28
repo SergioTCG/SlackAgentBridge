@@ -1846,6 +1846,22 @@ export function publicTeamMessage(message) {
   }
 }
 
+// A worker's subscription move as its team sees it: when, why, and the task's
+// status then. Which accounts is the owner's to know, in the control channel.
+// Earlier versions stored their emails here, so only known values are copied,
+// whatever the record holds; the account keys stay for compatibility as null.
+const HANDOVER_REASONS = new Set(['usage_limit'])
+const handoverTime = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value) ? value : null
+const publicAccountHandovers = events => (Array.isArray(events) ? events : [])
+  .filter(event => event && typeof event === 'object' && !Array.isArray(event))
+  .map(event => ({
+    at: handoverTime(event.at),
+    reason: HANDOVER_REASONS.has(event.reason) ? event.reason : null,
+    fromAccount: null,
+    toAccount: null,
+    taskStatus: TASK_STATES.has(event.taskStatus) ? event.taskStatus : null,
+  }))
+
 export function publicTeamTask(task, callerChannel) {
   if (callerChannel !== task.sourceChannel && callerChannel !== task.targetChannel) {
     throw new TeamError('task_not_visible', 'That task does not belong to this channel.', 403)
@@ -1878,11 +1894,8 @@ export function publicTeamTask(task, callerChannel) {
     messages: (task.messages || []).slice(-TEAM_TASK_VIEW_ENTRIES).map(publicTeamMessage),
     messageCount: (task.messages || []).length,
     // Subscription moves of the worker, e.g. after a usage limit. The task
-    // continued unchanged through each one.
-    accountHandovers: (Array.isArray(task.accountHandovers) ? task.accountHandovers : []).map(event => ({
-      at: event.at, reason: event.reason, fromAccount: event.fromAccount || null, toAccount: event.toAccount || null,
-      taskStatus: event.taskStatus || null,
-    })),
+    // continued unchanged through each one. They never name an account.
+    accountHandovers: publicAccountHandovers(task.accountHandovers),
     reports: (task.reports || []).map(report => ({
       id: report.id,
       result: report.result,

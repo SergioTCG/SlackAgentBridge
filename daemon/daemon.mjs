@@ -7549,14 +7549,18 @@ async function resumeSessionAfterLimit(session) {
 
 // The coordinator learns of the move from its own team inbox. The task is
 // otherwise untouched: this annotation is not a lifecycle transition. An
-// automation keeps owning the exact replacement terminal.
-function settleUsageLimitHandover(session, { journal, source, target }) {
+// automation keeps owning the exact replacement terminal. Agents read the
+// record, so it names no account; entries an earlier version wrote with the
+// accounts are kept without them.
+function settleUsageLimitHandover(session, { journal }) {
   delete session.usageLimitPause
   const task = state.teamTasks?.[journal.taskMaintenance?.taskId]
   if (task && task.targetSessionId === session.id && task.targetChannel === session.channel) {
     const at = new Date().toISOString()
-    task.accountHandovers = [...(Array.isArray(task.accountHandovers) ? task.accountHandovers : []),
-      { at, reason: 'usage_limit', fromAccount: source?.email || null, toAccount: target?.email || null, taskStatus: task.status }].slice(-8)
+    const earlier = (Array.isArray(task.accountHandovers) ? task.accountHandovers : [])
+      .filter(event => event && typeof event === 'object' && !Array.isArray(event))
+      .map(event => ({ at: event.at, reason: event.reason, taskStatus: event.taskStatus }))
+    task.accountHandovers = [...earlier, { at, reason: 'usage_limit', taskStatus: task.status }].slice(-8)
     task.updatedAt = at
   }
   syncAutomationTmux(session)

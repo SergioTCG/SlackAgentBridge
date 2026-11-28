@@ -492,7 +492,9 @@ so SAB names no account in them. Its handover, selection, usage-limit and
 new-session notices there are neutral; the owner's copy, with the accounts, goes
 only to the control channel and is dropped when there is none. `/sab-account`
 details, account lists and the account picker are posted in the control
-channel, with only a pointer in the session channel. Keep old revisions for recovery; do not delete the newest
+channel, with only a pointer in the session channel. The team task views agents
+read name no account either: a worker's account handovers keep only their
+time, reason and task status, whatever an older record stored. Keep old revisions for recovery; do not delete the newest
 file to bypass a rejected policy or credential-source change.
 
 The experimental runtime is off by default. Shadow mode only samples; manual

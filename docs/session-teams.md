@@ -479,7 +479,10 @@ seven-day lifetime. The last reply slot stays reserved for the checkpoint that
 clears the final gate, and terminal cancellation and release remain available
 if the control journal is full. The journals keep their full history for
 idempotency and recovery. Task views and command responses show the latest 32
-replies and coordinator messages, with total counts. Exclusive tasks expire
+replies and coordinator messages, with total counts. Team views never name an
+account: a task's `accountHandovers` entries give the time, the reason and the
+task's status then, and their `fromAccount` and `toAccount` are always `null`,
+also for entries an earlier version stored with emails. Exclusive tasks expire
 seven days after creation. Standing tasks expire 30 days after their last
 authenticated activity. Overflow, expiry, revocation, and identity disagreement
 fail visibly.

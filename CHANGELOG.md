@@ -25,6 +25,16 @@ Notable changes to this project. Format based on
     control channel they answer as before. The picker there acts on its exact
     session, which must still be bound to its own channel; controls already
     posted in a session channel keep working.
+- A worker's team task no longer records which accounts a usage-limit handover
+  moved it between, and agents no longer see them.
+  - Every task view (`sab team inbox`, `sab team wait` and task command
+    responses, for the worker and its coordinator) shows each `accountHandovers`
+    entry's time, reason and task status only. `fromAccount` and `toAccount`
+    stay as keys and are always `null`, also for entries an earlier version
+    stored with emails.
+  - Those earlier entries lose their accounts when the task's next handover is
+    recorded. Team context, peers, tree, receipts and schedules carry no account
+    details.
 
 ## [2.5.2] — 2026-11-04
 

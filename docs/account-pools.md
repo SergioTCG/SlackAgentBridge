@@ -570,8 +570,10 @@ return, a drain or a manual switch waits until the task is idle or reported.
   the agent's own prompt, never Slack or the log.
 - **Announcements.** The session's channel gets a notice that names no account,
   and the control channel a copy that names both accounts. The task gains an
-  `accountHandovers` entry in the coordinator's team inbox, which records that
-  the account moved and the task continues.
+  `accountHandovers` entry in the coordinator's team inbox, which records when
+  and why the account moved and that the task continues. The entry names no
+  account: its `fromAccount` and `toAccount` are always `null`, also for entries
+  an earlier version stored with emails.
 - **Automation.** An owning automation is re-pointed to the replacement
   terminal, so `sab automation stop` and `release` stay exact.
 - **Capacity.** The reservation estimate only balances accounts that can all
