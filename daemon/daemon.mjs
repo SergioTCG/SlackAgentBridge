@@ -92,6 +92,7 @@ import { inviteAndResolveCollaborator, inviteAndWhitelistCollaborator } from './
 import { createTerminalControl } from './terminal-control.mjs'
 import { handleTerminalHttp } from './terminal-http.mjs'
 import { createAccountPoolRuntime } from './account-pool-runtime.mjs'
+import { accountDetailsPointer, handoverStartNotice, spawnNotice, subscriptionSwitchNotice, usageLimitPauseNotice } from './account-notices.mjs'
 import { handleAccountPoolHttp } from './account-pool-http.mjs'
 import { readAccountIdentity, readAccountQuota, verifyClaudeLaunchIdentity } from './account-telemetry.mjs'
 import { claudeLoginState } from './account-claude-auth.mjs'
@@ -351,12 +352,13 @@ const accountPools = createAccountPoolRuntime({
   },
   restart: async (session, alias, options) => {
     let preflightPassed = false, usageLimit = null
+    // The session channel hears that its account changes; which accounts, only the owner.
+    const notices = handoverStartNotice({ channelId: session.channel, source: options.source, target: options.account,
+      usageLimit: options.usageLimit, taskId: options.taskMaintenance?.taskId || null })
     try { await restartSessionWithMutation(session, {
     expectedSessionId: options.expectedSessionId,
-    notice: options.usageLimit
-      ? `🔐 ${options.source?.email || 'This account'} has reached its usage limit. Switching subscription to ${options.account.email}; resuming the same conversation with its current settings…` +
-        (options.taskMaintenance ? ` Team task \`${options.taskMaintenance.taskId}\` continues unchanged.` : '')
-      : `🔐 Switching subscription to ${options.account.email}; resuming the same conversation with its current settings…`,
+    notice: notices.channel,
+    ownerNotice: notices.owner,
     beforeMutation: async () => {
       options.authorize()
       if (options.usageLimit) {
@@ -661,6 +663,12 @@ async function postSlackMessage(channel, payload, { waitForBump = true } = {}) {
 }
 function post(channel, text) {
   return postSlackMessage(channel, { text, unfurl_links: false })
+}
+// The owner's copy of an account notice carries the accounts a session channel
+// never shows. Only the control channel gets it; without one it is dropped.
+async function postOwnerNotice(text) {
+  if (!text || !state.control) return
+  await post(state.control, text).catch(error => log('owner account notice failed', String(error?.data?.error || error?.message || error)))
 }
 const MAX_INLINE = 6000 // longer responses upload as a file instead of many messages
 async function postMd(channel, md, { waitForBump = true, reanchor = true } = {}) {
@@ -1045,7 +1053,9 @@ function startPoller(session) {
         log('Claude turn paused at a usage limit', session.id.slice(0, 8))
         if (Date.now() - (limitPauseNotices.get(session.id) || 0) > 30 * 60000) {
           limitPauseNotices.set(session.id, Date.now())
-          await post(session.channel, `⏸️ Claude hit the usage limit on ${exhaustion.email}. SAB paused this turn: it moves to an account with capacity, or resumes here once the limit resets.`).catch(() => {})
+          const pause = usageLimitPauseNotice({ channelId: session.channel, provider: 'claude', email: exhaustion.email })
+          await post(session.channel, pause.channel).catch(() => {})
+          await postOwnerNotice(pause.owner)
         }
         return
       }
@@ -1237,7 +1247,9 @@ function startCodexPoller(session) {
         saveStateNow(state)
         await clearStatus(session)
         log('Codex turn paused at a usage limit', session.id.slice(0, 8))
-        await post(session.channel, `⏸️ Codex hit the usage limit on ${exhaustion.email}. SAB paused this turn: it moves to an account with capacity, or resumes here once the limit resets.`).catch(() => {})
+        const pause = usageLimitPauseNotice({ channelId: session.channel, provider: 'codex', email: exhaustion.email })
+        await post(session.channel, pause.channel).catch(() => {})
+        await postOwnerNotice(pause.owner)
         return
       }
       if (idleDecision.action === 'release' && session.teamActiveTaskId) {
@@ -6950,7 +6962,8 @@ async function spawnNew(channel, dir, extraFlags, provider = 'claude') {
   if (ai >= 0) {
     account = safeAccount(extraFlags[ai + 1])
     if (!account) return post(channel, `❌ Invalid account name after \`--account\`.`)
-    if (!listAccounts().includes(account)) return post(channel, `❌ Unknown account \`${account}\`.`)
+    // Only the control channel is shown which name was not found.
+    if (!listAccounts().includes(account)) return post(channel, channel === state.control ? `❌ Unknown account \`${account}\`.` : '❌ Unknown account after `--account`.')
     extraFlags = extraFlags.filter((_, i) => i !== ai && i !== ai + 1)
   }
   if (provider !== 'claude' && account) return post(channel, '❌ `--account` is only available for Claude Code sessions.')
@@ -6966,7 +6979,10 @@ async function spawnNew(channel, dir, extraFlags, provider = 'claude') {
     pendingTimer.unref?.()
   }
   const launch = account ? null : newSessionLaunchAccount(provider)
-  await post(channel, `🚀 Spawning \`${providerCommand(provider)} ${flags.join(' ')}\` in \`${cwd}\`${account ? ` under \`${account}\`` : launch ? ` on ${launch.email}` : ''}…`)
+  const spawning = spawnNotice({ channelId: channel, command: `${providerCommand(provider)} ${flags.join(' ')}`, cwd, account,
+    email: launch?.email || null, inControl: channel === state.control })
+  await post(channel, spawning.channel)
+  await postOwnerNotice(spawning.owner)
   await executionNodes.spawn(LOCAL_NODE_ID, {
     cwd, args: flags, title: `sab ${path.basename(cwd)}`, tmuxName,
     autoConsent: provider === 'claude', account: account || launch?.account || null, accountKind: launch?.accountKind || null, provider,
@@ -7251,6 +7267,7 @@ function listAccounts() {
 async function restartSessionWithMutation(session, {
   expectedSessionId = null,
   notice,
+  ownerNotice = null,
   mutate,
   beforeMutation,
   afterStop,
@@ -7261,6 +7278,8 @@ async function restartSessionWithMutation(session, {
   try {
     if (notice) await post(reservation.channel, notice).catch(error =>
       log('settings restart notice failed', reservation.sessionId.slice(0, 8), String(error)))
+    // An account switch's details: the control channel only.
+    if (ownerNotice) await postOwnerNotice(ownerNotice)
     if (!maintenanceSessionIsAuthoritative(session, reservation)) {
       throw new Error('the native session changed while its setting notice was being posted; no setting was changed')
     }
@@ -7284,11 +7303,12 @@ async function restartSessionWithMutation(session, {
 }
 
 async function switchAccount(session, name, { expectedSessionId = null } = {}) {
-  const label = name ? `\`${name}\`` : "this machine's own login"
   if (claudeConversationGone(session)) return post(session.channel, NO_CONVERSATION_NOTICE)
+  const notices = subscriptionSwitchNotice({ channelId: session.channel, name })
   return restartSessionWithMutation(session, {
     expectedSessionId,
-    notice: `🔐 *Switching subscription* → ${label}. Restarting and resuming this conversation…`,
+    notice: notices.channel,
+    ownerNotice: notices.owner,
     mutate: current => { current.account = name || null; delete current.accountKind },
   })
 }
@@ -7584,7 +7604,21 @@ function accountWaitingText(reason) {
           : detail || kind.replace(/_/g, ' ')
 }
 
-async function postAccountPoolStatus(channel) {
+// Account details (emails, aliases, groups, usage and the account picker) are
+// posted only in the control channel: a session channel can include guests.
+// Asked for anywhere else, they go to the control channel and that channel
+// gets a pointer. Without a control channel they are not posted at all.
+async function postAccountDetails(channel, payload, { lead = null } = {}) {
+  if (channel === state.control) return postSlackMessage(channel, payload)
+  if (!state.control) return post(channel, accountDetailsPointer({ controlAvailable: false, lead }))
+  await postSlackMessage(state.control, payload)
+  return post(channel, accountDetailsPointer({ lead }))
+}
+
+// A session's account status, posted to the control channel with its picker.
+// `replyTo` is where it was asked for: the session channel, or the control
+// channel itself when its own Refresh button asked.
+async function postAccountPoolStatus(channel, { replyTo = channel } = {}) {
   const info = accountPools.status(channel)
   const rows = info.accounts.map(account => {
     const sample = account.observation
@@ -7603,9 +7637,10 @@ async function postAccountPoolStatus(channel) {
     `Current: ${info.currentAccount?.email || 'unresolved legacy binding'}\n${rows.join('\n')}\n` +
     `Selection: ${selection}${info.decision.nextResetAt ? ` · next reset ${new Date(info.decision.nextResetAt).toISOString()}` : ''}.\n` +
     (info.waiting ? `Automatic move waiting: ${accountWaitingText(info.waiting)}.\n` : '') +
-    'Switch an idle session with `/sab-account <email|account-key|alias>`. No model/effort downgrade is permitted.'
-  const session = sessionByChannel(channel), inventory = accountPools.inventory()
-  return postSlackMessage(channel, { text: text.slice(0, 3500), blocks: [
+    'Switch an idle session with `/sab-account <email|account-key|alias>` in its channel. No model/effort downgrade is permitted.'
+  const session = sessionByChannel(channel), inventory = accountPools.inventory(), heading = `*Accounts for <#${channel}>*`
+  return postAccountDetails(replyTo, { text: `${heading}\n${text}`.slice(0, 3500), blocks: [
+    { type: 'section', text: { type: 'mrkdwn', text: heading } },
     ...accountPickerBlocks({ sessionId: session.id, revision: info.registryRevision, group: info.group.name, current: info.currentAccount?.email || 'unresolved',
       accounts: accountPools.enforcing ? info.accounts.filter(a => inventory.registry.accounts.find(v => v.id === a.id)?.lifecycle === 'active' && !info.group.drainingMembers.includes(a.id)) : [] }),
     ...rows.slice(0, 40).map(row => ({ type: 'section', text: { type: 'mrkdwn', text: row } })),
@@ -7617,11 +7652,11 @@ async function postAccountPoolStatus(channel) {
 
 function postAccountGroups(channel) {
   const info = accountPools.inventory()
-  return post(channel, `*Account groups* · revision ${info.registryRevision}\n` + info.registry.groups.slice(0, 20).map(g =>
+  return postAccountDetails(channel, { unfurl_links: false, text: `*Account groups* · revision ${info.registryRevision}\n` + info.registry.groups.slice(0, 20).map(g =>
     `• ${g.name} (\`${g.key}\`): ` + g.members.slice(0, 20).map(id => {
       const a = info.registry.accounts.find(a => a.id === id)
       return `${a.provider}: ${a.email}${a.lifecycle !== 'active' || g.drainingMembers.includes(id) ? ' [draining/retired]' : ''}`
-    }).join(' · ') + (g.members.length > 20 ? ` · ${g.members.length - 20} more` : '')).join('\n') + '\nFull inventory: `sab account group list --json`. Manage with `sab account group …` or `/sab-account manage <JSON>`; edits require the current revision and a unique request ID. Credentials are never shown or deleted.')
+    }).join(' · ') + (g.members.length > 20 ? ` · ${g.members.length - 20} more` : '')).join('\n') + '\nFull inventory: `sab account group list --json`. Manage with `sab account group …` or `/sab-account manage <JSON>`; edits require the current revision and a unique request ID. Credentials are never shown or deleted.' })
 }
 
 // Launch flags a session was started with, minus the resume plumbing (which the
@@ -8727,19 +8762,23 @@ async function dispatch(name, rest, channel, ingressProvider = null, request = n
       if (result.status === 'unchanged') return post(channel, 'Already using that account.')
       return
     }
+    // Subscription names are account details: the control channel shows them,
+    // a session channel gets a pointer.
     const available = listAccounts()
     const known = available.length ? available.map(a => `\`${a}\``).join(' · ') : '_none yet — add one on the Mac with_ `sab account add <name>`'
-    if (!session) return post(channel, `*Subscriptions available:* ${known}\nRun \`/sab-account <name>\` in a Claude session channel to bind that session to an account.`)
+    if (!session) return postAccountDetails(channel, { unfurl_links: false, text: `*Subscriptions available:* ${known}\nRun \`/sab-account <name>\` in a Claude session channel to bind that session to an account.` })
     if (providerOf(session) !== 'claude') return post(channel, '`/sab-account` is Claude-only; this provider uses its native machine configuration.')
     const cur = session.account ? `\`${session.account}\`` : "this machine's own Claude login (default)"
     if (!rest.length) {
-      return post(channel, `*Subscription for this session:* ${cur}\n*Available:* ${known}\nSwitch with \`/sab-account <name>\` (or \`/sab-account default\`). The session restarts and resumes — the conversation is kept.`)
+      return postAccountDetails(channel, { unfurl_links: false, text: `*Subscription for <#${channel}>:* ${cur}\n*Available:* ${known}\nSwitch with \`/sab-account <name>\` (or \`/sab-account default\`) in that channel. The session restarts and resumes — the conversation is kept.` })
     }
     const want = rest[0].toLowerCase()
     if (want === 'default' || want === 'none') return switchAccount(session, null, { expectedSessionId })
     const picked = safeAccount(rest[0])
-    if (!picked || !available.includes(picked)) return post(channel, `❌ Unknown account \`${rest[0]}\`. *Available:* ${known}`)
-    if (picked === session.account) return post(channel, `Already running under \`${picked}\`.`)
+    if (!picked || !available.includes(picked)) {
+      return postAccountDetails(channel, { unfurl_links: false, text: `❌ Unknown account \`${rest[0]}\` for <#${channel}>. *Available:* ${known}` }, { lead: '❌ Unknown account.' })
+    }
+    if (picked === session.account) return post(channel, 'Already using that account.')
     return switchAccount(session, picked, { expectedSessionId })
   }
   if (name === 'update' || name === 'restart') {
@@ -9712,20 +9751,24 @@ async function handleManagementAction(body, action, parsed) {
   const channel = body.channel?.id
   if (!channel) return
   const expectedSessionId = parsed.target === 'bridge' ? null : parsed.target
-  const session = parsed.target === 'bridge' ? null : authoritativeManagementSession(channel, parsed.target)
+  // Account controls are posted in the control channel, since session channels
+  // never show account details. There they act on their exact session, which
+  // must still be authoritative in its own channel, as App Home controls do.
+  const sessionChannel = parsed.kind === 'account' && channel === state.control ? state.sessions?.[parsed.target]?.channel : channel
+  const session = parsed.target === 'bridge' ? null : authoritativeManagementSession(sessionChannel, parsed.target)
   if (parsed.target !== 'bridge' && !session) {
     return post(channel, '⚠️ This management control is stale: the channel is no longer bound to that exact active session. Run `/sab-status` for fresh controls.')
   }
 
   if (parsed.kind === 'account') {
     if (!session || !accountPools.enabled || !['claude', 'codex'].includes(providerOf(session))) return post(channel, '❌ Account pools are not enabled for this session.')
-    const info = accountPools.status(channel)
+    const info = accountPools.status(session.channel)
     if (parsed.binding !== `r${info.registryRevision}`) return post(channel, '⚠️ Account policy changed. Run `/sab-account` for fresh controls; no setting was changed.')
     if (parsed.action === 'groups') return postAccountGroups(channel)
     if (parsed.action === 'refresh') {
       for (const account of info.accounts) await accountPools.refresh(account.id)
-      if (!authoritativeManagementSession(channel, expectedSessionId)) return
-      return postAccountPoolStatus(channel)
+      if (!authoritativeManagementSession(session.channel, expectedSessionId)) return
+      return postAccountPoolStatus(session.channel, { replyTo: channel })
     }
     if (parsed.action === 'select' && action.selected_option?.value) {
       if (claudeConversationGone(session)) return post(channel, NO_CONVERSATION_NOTICE)

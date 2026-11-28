@@ -358,7 +358,7 @@ test("an owner's switch at a limit goes only where an automatic move could: a ve
   holdTask(f)
   await f.runtime.refresh('busy'); await f.runtime.refresh('spare'); await f.runtime.refresh('token')
   await assert.rejects(f.runtime.ownerSwitch(f.session, 'spare', { requestId: 'unchecked' }),
-    error => error.blockReason === "SAB has not yet confirmed that spare@example.test's login starts")
+    error => error.blockReason === "SAB has not yet confirmed that the chosen account's login starts")
   await assert.rejects(f.runtime.ownerSwitch(f.session, 'token', { requestId: 'legacy' }),
     error => error.blockReason === 'held work cannot move to a legacy token login')
   assert.equal(f.restarts.length, 0)

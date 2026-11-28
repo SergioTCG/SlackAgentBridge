@@ -6,6 +6,26 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Security
+
+- Session channels no longer name accounts; account details go to the control
+  channel. A session channel can include collaborators and outside guests, but
+  SAB's notices there named emails, subscription aliases and groups.
+  - A handover, a saved selection for a dormant session, a usage-limit pause, a
+    subscription switch and `/sab-new`'s launch notice now say what happened
+    without naming an account. A switch refused at a usage limit no longer
+    names the chosen account, and `/sab-new` no longer repeats an unknown
+    `--account` name.
+  - The owner gets a copy that names the accounts, in the control channel only.
+    Without a control channel that copy is dropped, never posted to the session
+    channel instead.
+  - `/sab-account`, `/sab-account groups` and `/sab-usage limits` typed in a
+    session channel post the account status, the picker and the account lists
+    to the control channel, and leave a pointer in the session channel. In the
+    control channel they answer as before. The picker there acts on its exact
+    session, which must still be bound to its own channel; controls already
+    posted in a session channel keep working.
+
 ## [2.5.2] — 2026-11-04
 
 ### Fixed

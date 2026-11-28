@@ -558,8 +558,9 @@ test('an exhausted account hands over a session with an active coordinator (stan
   assert.equal(f.settled.length, 1)
   assert.equal(f.settled[0].journal, journal)
   assert.equal(f.settled[0].target.email, 'secondary@example.test')
-  assert.deepEqual(f.notices.map(n => n.notice), ['Account handover complete: secondary@example.test (Mine). ' +
-    'primary@example.test had reached its usage limit; team task `task-held` continues unchanged. Shell note.'])
+  // The session channel hears that the account moved, never which accounts.
+  assert.deepEqual(f.notices.map(n => n.notice), ['Account handover complete. ' +
+    'The previous account had reached its usage limit; team task `task-held` continues unchanged. Shell note.'])
 })
 
 test('an exhausted account hands over a running delegated task without failing, completing or releasing it', async () => {

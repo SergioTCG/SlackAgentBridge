@@ -615,7 +615,10 @@ sab account list
 
 Use `/sab-account work` in a Claude channel or pass `--account work` to
 `/sab-new claude`. Tokens remain in `~/.config/ccs/accounts` with mode `0600`
-and never enter process arguments.
+and never enter process arguments. A session channel can include collaborators
+or guests, so SAB names no account there: account names, lists and switch
+details go to the bridge control channel, and the session channel gets a
+neutral notice or a pointer.
 
 Account-pool preparation is available as **read-only local tooling**:
 
@@ -664,7 +667,7 @@ The experimental runtime is opt-in with `CCS_ACCOUNT_POOLS=shadow|manual|auto`
 manual mode permits exact idle-session handovers; auto additionally requires
 fresh eligible quota and fresh evidence that the target login starts, which SAB
 checks itself with a hidden launch. `/sab-account` then shows email identities, group, and quota freshness for
-Claude and Codex; `/sab-usage limits` uses the same observations. Unknown,
+Claude and Codex in the control channel; `/sab-usage limits` uses the same observations. Unknown,
 expired, scope-limited, or stale evidence never grants capacity. Active turns,
 delegated work, questions, permissions, automations, and maintenance block
 handover. No existing binding is bulk-migrated.
@@ -708,8 +711,8 @@ Use a controlled canary before manual/automatic handover. Claude setup tokens
 without profile/usage scope cannot supply automatic capacity proof. Instant
 mid-tool switching or never hitting provider limits cannot be guaranteed.
 
-`/sab-account` includes an exact-session/revision-bound email picker and usage
-controls. `/sab-account groups` lists registered groups. `sab account group`
+`/sab-account` posts an exact-session/revision-bound email picker and usage
+controls to the control channel, where they act on that exact session. `/sab-account groups` lists registered groups. `sab account group`
 supports create/rename/remove, add/delete-member/drain-member, and provider
 preferences. `sab account manage --input FILE|-` (or owner-only `/sab-account
 manage <JSON>`) handles account enrollment, credential attachment, drain/retire/

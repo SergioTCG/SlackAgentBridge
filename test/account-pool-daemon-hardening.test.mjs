@@ -30,6 +30,7 @@ async function pollerAtLimit({ pane = BANNER_PANE, held = true, exhausted = true
   notices = new Map() } = {}) {
   const block = between('const limit = line || form || holdAnsweredForm ? null : claudeUsageLimitSurface(pane)', 'const decision = claudePollerDecision({')
   const calls = [], p = { stopped: false, sawSpinner: false }
+  const { usageLimitPauseNotice } = await import('../daemon/account-notices.mjs').catch(() => ({}))
   const session = { id: 'worker-one', channel: 'CWORK', ...(held ? { teamActiveTaskId: 'task' } : {}), ...(pending ? { teamProviderTurnPending: {} } : {}) }
   const deps = { line: '', form: null, holdAnsweredForm: false, pane, claudeUsageLimitSurface, holdsUsageLimitWork, session, p, observation: {},
     state: { teamTasks: { task: { status: dispatching ? 'dispatching' : 'running' } } },
@@ -37,7 +38,8 @@ async function pollerAtLimit({ pane = BANNER_PANE, held = true, exhausted = true
     ownsAutomationRecord: () => false, teamProviderPollerObservationCurrent: () => true, limitPauseNotices: notices,
     restarting: new Set(restartingNow ? ['worker-one'] : []), clearQuestionForm: async () => calls.push('clear form'),
     stopPoller: () => calls.push('stop'), saveStateNow: () => calls.push('save'), clearStatus: async () => calls.push('clear'),
-    log: message => calls.push(message), post: async (channel, text) => { calls.push(`post ${channel}: ${text}`) } }
+    log: message => calls.push(message), post: async (channel, text) => { calls.push(`post ${channel}: ${text}`) },
+    usageLimitPauseNotice, postOwnerNotice: async text => { calls.push(`owner: ${text}`) } }
   const result = await new AsyncFunction('deps', `const { ${Object.keys(deps).join(', ')} } = deps\n${block}\nreturn 'continued'`)(deps)
   return { result, calls, p, session }
 }
@@ -48,7 +50,10 @@ test('a held Claude turn that a usage limit ended at once is paused instead of r
   assert.equal(p.stopped, true)
   assert.deepEqual(session.usageLimitPause.accountId, 'acct-out')
   assert.deepEqual(calls.slice(0, 5), ['stop', 'save', 'clear', 'clear form', 'Claude turn paused at a usage limit'])
-  assert.match(calls.at(-1), /^post CWORK: ⏸️ Claude hit the usage limit on out@example\.test\. SAB paused this turn/)
+  // The session channel never hears which account; the owner's copy says.
+  assert.match(calls.at(-2), /^post CWORK: ⏸️ Claude hit its account's usage limit\. SAB paused this turn/)
+  assert.doesNotMatch(calls.at(-2), /example\.test/)
+  assert.match(calls.at(-1), /^owner: ⏸️ <#CWORK>: Claude hit the usage limit on out@example\.test\. SAB paused this turn/)
 })
 
 test("held work at Claude's limit chooser is paused like the notice, for the handover to close the chooser", async () => {
