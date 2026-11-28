@@ -7,6 +7,7 @@ import { captureTaskMaintenance, captureUsageLimitTaskMaintenance, assertTaskMai
 import { accountRegistryDigest, previewPoolAccountSelection, publicAccountRegistry } from './account-registry.mjs'
 import { choosePoolAccount, nextQuotaPollAt, quotaReadiness } from './account-quota.mjs'
 import { accountCredentialReference } from './account-profiles.mjs'
+import { handoverCompleteNotice, selectionSavedNotice } from './account-notices.mjs'
 
 const fail = code => { throw new Error(code) }
 // A refusal that names the safe-boundary rule it hit, so the owner reads why.
@@ -176,6 +177,9 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
   let tickRunning = false, serialRead = Promise.resolve(), persistenceFailed = false
   const deferred = new Map() // channel → last usage-limit refusal, logged once per change
   const noticesPosting = new Set() // accounts whose sign-in notice is still being posted
+  // A session channel's notice names no account; the owner's copy does, and
+  // the daemon posts it only to the control channel, or drops it without one.
+  const tellOwner = message => Promise.resolve().then(() => notifyOwner(message)).catch(() => {})
   // A usage-limit handover that ends uncertain halts the others until that
   // channel is reconciled, so a systematic failure strands one session, not all.
   // The journal is the record, so the halt also survives a daemon restart.
@@ -545,11 +549,12 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
         (ref.kind !== 'claude-profile' || session.accountKind === 'claude-profile')) return { status: 'unchanged', accountId: target.id, requestId }
     // Held work moved at a usage limit goes only where an automatic move could
     // go: a verified login known to start. A session holding nothing keeps
-    // the owner's ordinary choice.
+    // the owner's ordinary choice. The refusal is posted where the switch was
+    // asked for, so it names no account.
     const ownerMovesHeldWork = usageLimit && !automatic && holdsWork(session)
     if (ownerMovesHeldWork && (ref?.kind === 'legacy-claude' || !launchReady(target))) {
       failBlocked(ref?.kind === 'legacy-claude' ? 'held work cannot move to a legacy token login'
-        : `SAB has not yet confirmed that ${target.email}'s login starts`)
+        : "SAB has not yet confirmed that the chosen account's login starts")
     }
     if (Object.keys(poolState().receipts).length >= 4096) fail('account_receipt_history_full')
     if (automatic && preserveTask) fail('account_task_maintenance_blocked')
@@ -605,7 +610,9 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
         if (ref.kind === 'claude-profile') session.accountKind = ref.kind
         else delete session.accountKind
         journal.phase = 'selected'; journal.completedAt = now(); save()
-        await notify(channelId, `Account selection saved: ${target.email}. It will apply on the next owner-requested resume.`).catch(() => {})
+        const saved = selectionSavedNotice({ channelId, target })
+        await notify(channelId, saved.channel).catch(() => {})
+        await tellOwner(saved.owner)
         return { status: 'selected', accountId: target.id, requestId }
       }
       const identityBefore = await verifyIdentity(session, target, { stage: 'credential' })
@@ -642,9 +649,10 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
       if (journal.identityVerified) recordLaunch(target, true, 'switch')
       save()
       try { onSettled(session, { journal, source, target }) } catch { /* input recovery is separately fenced */ }
-      const limit = usageLimit ? ` ${source?.email || 'The previous account'} had reached its usage limit${taskMaintenance
-        ? `; team task \`${taskMaintenance.taskId}\` continues unchanged` : ''}.` : ''
-      await notify(channelId, `Account handover complete: ${target.email} (${selected.group.name}).${limit}${note ? ` ${note}` : ''}${journal.identityVerified ? '' : ' Legacy token identity is owner-attested only; this does not authorize automatic switching.'}`).catch(() => {})
+      const done = handoverCompleteNotice({ channelId, source, target, group: selected.group.name, usageLimit,
+        taskId: taskMaintenance?.taskId || null, note, identityVerified: journal.identityVerified })
+      await notify(channelId, done.channel).catch(() => {})
+      await tellOwner(done.owner)
       return { status: 'committed', accountId: target.id, requestId }
     } catch (error) {
       const rejected = journal.phase === 'prepared' || error.accountPreflightRejected === true

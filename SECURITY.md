@@ -487,7 +487,14 @@ tokens or edits legacy credentials, session state, grants, or tasks. Private
 canonical-request and credential-source digests guard receipts/source drift but
 are omitted from public reports. Treat enrollment files, revisions, and reports
 as private: registered emails, aliases, and channel identities remain sensitive.
-Never commit them. Keep old revisions for recovery; do not delete the newest
+Never commit them. Session channels can include collaborators or outside guests,
+so SAB names no account in them. Its handover, selection, usage-limit and
+new-session notices there are neutral; the owner's copy, with the accounts, goes
+only to the control channel and is dropped when there is none. `/sab-account`
+details, account lists and the account picker are posted in the control
+channel, with only a pointer in the session channel. The team task views agents
+read name no account either: a worker's account handovers keep only their
+time, reason and task status, whatever an older record stored. Keep old revisions for recovery; do not delete the newest
 file to bypass a rejected policy or credential-source change.
 
 The experimental runtime is off by default. Shadow mode only samples; manual

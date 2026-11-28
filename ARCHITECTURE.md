@@ -125,7 +125,9 @@ them.
   bounded no-inference quota queries. `daemon/account-profiles.mjs` isolates
   explicitly enrolled Codex authentication from shared native resources.
 - `daemon/account-pool-runtime.mjs` owns opt-in sampling and exact restart
-  journals. `daemon/account-pool-http.mjs` and `scripts/sab-account-pool.mjs`
+  journals. `daemon/account-notices.mjs` builds the account notices a session
+  channel receives, which name no account, and the owner's copies for the
+  control channel. `daemon/account-pool-http.mjs` and `scripts/sab-account-pool.mjs`
   expose the loopback owner client, not agent-facing credentials.
 
 ### Account-pool preparation boundary
@@ -209,7 +211,9 @@ removes automatic eligibility while retaining existing work and credentials.
 Retirement/removal refuses live, dormant, and standby references; account IDs
 and historical metadata remain retained. New selection rejects retired/draining
 accounts. `/sab-account` controls bind the exact native session and policy
-revision, and are owner-only like other management controls.
+revision, and are owner-only like other management controls. They and the
+account status are posted in the control channel, never in a session channel,
+and act from there on their exact, still-authoritative session.
 
 Bounded observations, receipts, exact transitions, bindings, and canary proofs
 are stored lazily in `state.accountPools`. Handover journals precede the existing

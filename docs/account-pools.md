@@ -327,7 +327,20 @@ email, stable ID/key, or alias chooses a permitted account; `default` resolves
 the group's provider preference, not an unrestricted machine-login bypass.
 `/sab-usage limits` uses the same account-scoped view. Pi remains unaffected.
 Legacy aliases stay readable as credential references rather than being
-destructively renamed. Private local JSON commands are:
+destructively renamed.
+
+Session channels can include collaborators and outside guests, so account
+details stay in the control channel. Typed in a session channel,
+`/sab-account`, `/sab-account groups` and `/sab-usage limits` post the status,
+the picker and the account list to the control channel, and leave only a
+pointer in the session channel. The picker acts from the control channel on
+its exact session, which must still be bound to its own channel. A handover, a
+saved selection or a usage-limit pause tells the session channel what happened
+without naming an account; the owner gets a copy naming the accounts in the
+control channel. Without a control channel that copy is dropped, never posted
+to the session channel instead.
+
+Private local JSON commands are:
 
 ```bash
 sab account pool status --channel C0123456789 --json
@@ -555,9 +568,12 @@ return, a drain or a manual switch waits until the task is idle or reported.
   are often watchers that never end. Letting them survive would leave orphans
   that duplicate work once the agent restarts them. Shell commands reach only
   the agent's own prompt, never Slack or the log.
-- **Announcements.** The session's channel gets a notice. The task gains an
-  `accountHandovers` entry in the coordinator's team inbox, which records that
-  the account moved and the task continues.
+- **Announcements.** The session's channel gets a notice that names no account,
+  and the control channel a copy that names both accounts. The task gains an
+  `accountHandovers` entry in the coordinator's team inbox, which records when
+  and why the account moved and that the task continues. The entry names no
+  account: its `fromAccount` and `toAccount` are always `null`, also for entries
+  an earlier version stored with emails.
 - **Automation.** An owning automation is re-pointed to the replacement
   terminal, so `sab automation stop` and `release` stay exact.
 - **Capacity.** The reservation estimate only balances accounts that can all
@@ -603,7 +619,8 @@ Codex sessions get the same handling:
   - The live poller pauses only when the pool can act: in auto mode, with the
     session's own account measured exhausted.
   - It never pauses a task that is still being dispatched.
-  - It posts a notice in the channel.
+  - It posts a notice in the channel, naming no account, and a copy naming it
+    in the control channel.
 - **Halt.** A Codex handover that ends uncertain halts only Codex handovers.
 - **Handover and resume.** Held work moves when the group has another Codex
   account with capacity, and otherwise resumes in place.
