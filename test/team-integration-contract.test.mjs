@@ -424,7 +424,8 @@ test('reported-worker dormancy is re-evaluated after Slack message audit deliver
     daemon.indexOf('async function performCoordinatorTaskMessageDelivery('),
     daemon.indexOf('function ensureCoordinatorTaskMessageDelivery('),
   )
-  const targetPost = delivery.indexOf('message.targetSlackTs = posted?.ts || null')
+  // The worker channel's copy is posted, or its skip recorded, by this helper.
+  const targetPost = delivery.indexOf('await ensureCoordinatorMessageTargetCard({')
   const validation = delivery.indexOf('await validateCoordinatorTaskMessageTarget', targetPost)
   const durableRecheck = delivery.indexOf('durableAwaitingTarget()', validation)
   assert.ok(targetPost > 0 && validation > targetPost && durableRecheck > validation)
@@ -438,7 +439,7 @@ test('reported dormant workers can be resumed and deferred follow-ups remain vis
 
   const delivery = /async function performCoordinatorTaskMessageDelivery\([\s\S]*?\n}/.exec(daemon)?.[0] || ''
   const sourceAudit = delivery.indexOf("message.sourceSlackTs")
-  const targetAudit = delivery.indexOf("message.targetSlackTs")
+  const targetAudit = delivery.indexOf("ensureCoordinatorMessageTargetCard(")
   const dormant = delivery.indexOf("worker_dormant")
   const injection = delivery.indexOf("injectCoordinatorTaskMessageOnce")
   const proof = delivery.indexOf("recordTeamWorkerProof")
@@ -724,4 +725,27 @@ test('single-entry team responses never depend on the bounded task view', () => 
     'a reply or message response must map its exact entry, which may be older than the view window')
   assert.match(daemon, /reply: publicTeamReply\(task, appended\.reply, task\.sourceChannel\)/)
   assert.match(daemon, /message: publicTeamMessage\(result\.message\)/)
+})
+
+test('worker channels with collaborators skip only the worker-side task and message cards', () => {
+  const ensureAudit = /async function ensureTeamTaskAudit\([\s\S]*?\n}/.exec(daemon)?.[0] || ''
+  // The coordinator's cards and the worker's status card are still posted as before.
+  assert.match(ensureAudit, /if \(!task\.sourcePayloadSlackTs\)[\s\S]*teamTaskPayloadText\(task, 'source'\)/)
+  assert.match(ensureAudit, /if \(!task\.sourceSlackTs\)/)
+  assert.match(ensureAudit, /await ensureTargetPayloadCard\(\{[\s\S]*if \(!task\.targetSlackTs\)/)
+  assert.doesNotMatch(ensureAudit, /teamTaskPayloadText\(task, 'target'\)/, 'the worker copy goes through the helper')
+
+  const delivery = /async function performCoordinatorTaskMessageDelivery\([\s\S]*?\n}/.exec(daemon)?.[0] || ''
+  assert.match(delivery, /if \(!message\.sourceSlackTs\)[\s\S]*Coordinator message to[\s\S]*await ensureCoordinatorMessageTargetCard\(\{/)
+  assert.doesNotMatch(delivery, /postSlackMessage\(task\.targetChannel/)
+
+  const dispatch = daemon.slice(daemon.indexOf('async function dispatchTeamTask('), daemon.indexOf('async function reconcileTeamTasks('))
+  assert.match(dispatch, /!targetPayloadCardSettled\(task\)/, 'a recorded skip does not hold dispatch back')
+  assert.doesNotMatch(dispatch, /!task\.targetPayloadSlackTs/)
+  assert.match(daemon, /task\.sourcePayloadSlackTs && targetPayloadCardSettled\(task\) &&/)
+  assert.match(daemon, /createPayloadAuditUpdater\(\{[\s\S]*?skipTarget: task => teamTargetCardSkipped\(state, task\),[\s\S]*?\}\)/)
+
+  const audit = fs.readFileSync(new URL('../daemon/team-audit.mjs', import.meta.url), 'utf8')
+  assert.match(audit, /if \(side === 'target' && skipTarget\(task\)\) continue/)
+  assert.match(audit, /state\?\.whitelist\?\.\[channel\]/, 'collaborators are the channel whitelist')
 })

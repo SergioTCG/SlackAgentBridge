@@ -491,7 +491,11 @@ fail visibly.
 
 SAB journals a unique task and request identity atomically before any Slack or
 provider side effect. It then posts the complete bounded task plus a status card
-in both channels. A busy worker remains visibly queued. A dormant worker is
+in both channels. A worker channel with collaborators gets the status card only:
+the task, its revisions and coordinator follow-ups stay in the coordinator's
+channel, and the worker still receives them as its prompts. The skip is recorded
+on the task, so dispatch and revisions do not wait for that card. A busy worker
+remains visibly queued. A dormant worker is
 woken only by the owner, by its coordinator's explicit `sab team wake` while it
 holds an active task in that team, or by SAB for a standing task's pending
 follow-up (see [Waking dormant workers](#waking-dormant-workers)). The task then

@@ -44,6 +44,12 @@ accounts, and the Mac user running the daemon.
   allowed live-session collaborator are ignored.
 - **Private channels:** session and control channels are created private and are
   mapped by immutable Slack channel ID.
+- **Coordinator instructions stay out of collaborator channels:** a team worker
+  channel with collaborators gets task status cards only. The coordinator's
+  task instructions, revisions and follow-ups are posted in the coordinator's
+  channel and reach the worker as its prompts. The worker's own replies still
+  post to its channel, and SAB counts only the collaborators it invited or the
+  owner added.
 - **Outbound Slack connection:** Socket Mode uses an outbound WebSocket and
   requires no internet-facing listener. The local hook/channel HTTP service
   binds to loopback on port `8877`; it must not be exposed through a proxy.

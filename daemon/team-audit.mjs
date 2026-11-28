@@ -20,6 +20,61 @@ export function teamTaskPayloadText(task, destination) {
   return `📋 *Team task* \`${task.id}\`\n${direction}\n\n${task.instruction || task.text || '_File-only task._'}${files}`
 }
 
+// A channel with collaborators has people in it from outside the team, so the
+// worker channel's copies of the coordinator's task and message cards are
+// skipped there. The coordinator's channel keeps both, the status card still
+// posts, and the worker still receives every instruction as its prompt.
+export function channelHasCollaborators(state, channel) {
+  const collaborators = state?.whitelist?.[channel]
+  return !!collaborators && typeof collaborators === 'object' && Object.keys(collaborators).length > 0
+}
+
+// A skipped task card stays skipped for that task. A card posted before
+// collaborators joined is left as it was: revisions no longer edit it.
+export function teamTargetCardSkipped(state, task) {
+  return task?.targetPayloadSkipped === true || channelHasCollaborators(state, task?.targetChannel)
+}
+
+// Dispatch and reconciliation wait for the worker channel's task card; a
+// recorded skip counts, so a task for such a channel is never held back.
+export function targetPayloadCardSettled(task) {
+  return Boolean(task?.targetPayloadSlackTs || task?.targetPayloadSkipped === true)
+}
+
+// `post(channel, payload)` posts a card and `persist()` saves state.
+export async function ensureTargetPayloadCard({ state, task, post, clientId, persist }) {
+  if (targetPayloadCardSettled(task)) return
+  if (channelHasCollaborators(state, task.targetChannel)) {
+    task.targetPayloadSkipped = true
+    persist()
+    return
+  }
+  const payload = await post(task.targetChannel, {
+    text: teamTaskPayloadText(task, 'target'),
+    unfurl_links: false,
+    client_msg_id: clientId(task, 'target-payload'),
+  })
+  task.targetPayloadSlackTs = payload?.ts || null
+  persist()
+}
+
+// The same rule for the worker channel's copy of a coordinator message.
+export async function ensureCoordinatorMessageTargetCard({ state, task, message, post, clientId, persist }) {
+  if (message.targetSlackTs || message.targetSlackSkipped === true) return
+  if (channelHasCollaborators(state, task.targetChannel)) {
+    message.targetSlackSkipped = true
+    persist()
+    return
+  }
+  const posted = await post(task.targetChannel, {
+    text: `📨 *Coordinator message* · \`${task.id}\`\n\n${message.text}`,
+    unfurl_links: false,
+    client_msg_id: clientId(task, `${message.id}:target`),
+  })
+  message.targetSlackTs = posted?.ts || null
+  persist()
+}
+
 function revisedCardText(task, instructionVersion) {
   return `📋 *Team task* \`${task.id}\`\nThe instruction was revised (revision ${instructionVersion}). ` +
     'It is too long to edit here, so the full revision is posted as a new card below.'
@@ -28,7 +83,10 @@ function revisedCardText(task, instructionVersion) {
 // `update(channel, ts, text)` edits a card, `post(channel, payload)` posts one,
 // and `persist()` saves state. A failing task backs off exponentially so that
 // a permanent Slack error is retried rarely instead of on every sweep.
-export function createPayloadAuditUpdater({ update, post, clientId, persist, log = () => {}, now = Date.now }) {
+// `skipTarget(task)` leaves the worker channel's card alone (see
+// teamTargetCardSkipped); the coordinator's card alone then settles a revision.
+export function createPayloadAuditUpdater({ update, post, clientId, persist, log = () => {}, now = Date.now,
+  skipTarget = () => false }) {
   const retry = new Map()
   return async function updatePayloadAudit(task) {
     // Record exactly the revision rendered below. A newer replacement remains
@@ -40,6 +98,7 @@ export function createPayloadAuditUpdater({ update, post, clientId, persist, log
     if (backoff && now() < backoff.nextAt) return false
     let failure = null
     for (const side of ['source', 'target']) {
+      if (side === 'target' && skipTarget(task)) continue
       const channel = side === 'source' ? task.sourceChannel : task.targetChannel
       const ts = side === 'source' ? task.sourcePayloadSlackTs : task.targetPayloadSlackTs
       if (!ts) {
