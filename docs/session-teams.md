@@ -491,7 +491,17 @@ fail visibly.
 
 SAB journals a unique task and request identity atomically before any Slack or
 provider side effect. It then posts the complete bounded task plus a status card
-in both channels. A busy worker remains visibly queued. A dormant worker is
+in both channels. A worker channel with collaborators gets the status card only,
+with the task id and status but no error or warning text: the task, its
+revisions and coordinator follow-ups stay in the coordinator's channel, and the
+worker still receives them as its prompts. The collaborators an automation
+invites count from the start, so its first task's card is never posted before
+they join. The skip is recorded on the task, so dispatch and revisions do not
+wait for that card. If the owner turns on file relay for such a worker, the
+task's files are still uploaded to its channel. A rollback to an earlier SAB
+version would post the skipped cards of tasks still queued and of messages
+still pending. A busy worker
+remains visibly queued. A dormant worker is
 woken only by the owner, by its coordinator's explicit `sab team wake` while it
 holds an active task in that team, or by SAB for a standing task's pending
 follow-up (see [Waking dormant workers](#waking-dormant-workers)). The task then

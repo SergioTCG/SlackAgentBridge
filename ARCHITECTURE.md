@@ -609,7 +609,8 @@ continuous delivery proof and therefore fails closed instead. A persisted
 `awaiting_release` report is already durable proof and is re-adopted without
 replaying provider input, even while its provider is dormant. An owner may wake
 that exact reserved session without submitting the wake message as task input.
-Coordinator follow-ups are journaled and mirrored to both channels before a
+Coordinator follow-ups are journaled and mirrored to both channels (to the
+coordinator's alone when the worker channel has collaborators) before a
 dormant provider defers their exact-once injection; successful injection creates
 fresh in-memory turn proof for restart reconciliation.
 
@@ -684,7 +685,8 @@ Interim provider commentary remains in the worker channel; a worker explicitly
 uses `sab team reply` to put selected progress in the source mailbox. Questions
 and permissions stay on the worker's normal Slack surface. A coordinator uses
 `sab team message` to answer or amend an exact active task, with a visible copy
-in both channels; SAB refuses delivery while a question or permission surface
+in both channels (in the coordinator's alone when the worker channel has
+collaborators); SAB refuses delivery while a question or permission surface
 is open, and an uncertain provider attempt is never replayed. A disconnected
 Pi stream is a known pre-write rejection: the journal remains pending and the
 normal reconciler may deliver it once after the exact stream reconnects. Every

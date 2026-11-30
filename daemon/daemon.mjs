@@ -114,7 +114,10 @@ import {
   stageTeamProviderTurn, teamPromptDigest, teamProviderPollerObservationCurrent, teamTaskTurnOwnsLifecycle,
 } from './team-provider-turn.mjs'
 import { createPromptSubmitHandler } from './prompt-submit.mjs'
-import { createPayloadAuditUpdater, teamTaskPayloadText } from './team-audit.mjs'
+import {
+  createPayloadAuditUpdater, ensureCoordinatorMessageTargetCard, ensureTargetPayloadCard, targetPayloadCardSettled,
+  teamTargetCardSkipped, teamTaskPayloadText, workerStatusCardTask,
+} from './team-audit.mjs'
 import { validTeamCallerBinding } from './team-auth.mjs'
 import { isNestedProviderClaim } from './process-claims.mjs'
 import {
@@ -4914,18 +4917,13 @@ async function ensureTeamTaskAudit(task) {
       task.sourceSlackTs = source?.ts || null
       saveStateNow(state)
     }
-    if (!task.targetPayloadSlackTs) {
-      const payload = await postSlackMessage(task.targetChannel, {
-        text: teamTaskPayloadText(task, 'target'),
-        unfurl_links: false,
-        client_msg_id: teamAuditClientId(task, 'target-payload'),
-      })
-      task.targetPayloadSlackTs = payload?.ts || null
-      saveStateNow(state)
-    }
+    // Skipped in a worker channel with collaborators; the skip is recorded.
+    await ensureTargetPayloadCard({
+      state, task, post: postSlackMessage, clientId: teamAuditClientId, persist: () => saveStateNow(state),
+    })
     if (!task.targetSlackTs) {
       const target = await postSlackMessage(task.targetChannel, {
-        text: `${teamTaskStatusText(task)}\n⬅️ <#${task.sourceChannel}>`,
+        text: `${teamTaskStatusText(workerStatusCardTask(state, task))}\n⬅️ <#${task.sourceChannel}>`,
         unfurl_links: false,
         client_msg_id: teamAuditClientId(task, 'target'),
       })
@@ -4950,6 +4948,7 @@ const performTeamTaskPayloadAuditUpdate = createPayloadAuditUpdater({
   clientId: teamAuditClientId,
   persist: () => saveStateNow(state),
   log,
+  skipTarget: task => teamTargetCardSkipped(state, task),
 })
 
 function updateTeamTaskPayloadAudit(task) {
@@ -4964,7 +4963,7 @@ function updateTeamTaskPayloadAudit(task) {
 async function updateTeamTaskAudit(task) {
   const textFor = channel => channel === task.sourceChannel
     ? `${teamTaskStatusText(task)}\n➡️ <#${task.targetChannel}> (\`${task.targetAlias}\`)`
-    : `${teamTaskStatusText(task)}\n⬅️ <#${task.sourceChannel}>`
+    : `${teamTaskStatusText(workerStatusCardTask(state, task))}\n⬅️ <#${task.sourceChannel}>`
   let failure = null
   for (const [channel, ts] of [[task.sourceChannel, task.sourceSlackTs], [task.targetChannel, task.targetSlackTs]]) {
     if (!ts) continue
@@ -5390,25 +5389,21 @@ async function performCoordinatorTaskMessageDelivery(task, message) {
     message.sourceSlackTs = posted?.ts || null
     saveStateNow(state)
   }
-  if (!message.targetSlackTs) {
-    const posted = await postSlackMessage(task.targetChannel, {
-      text: `📨 *Coordinator message* · \`${task.id}\`\n\n${message.text}`,
-      unfurl_links: false,
-      client_msg_id: teamAuditClientId(task, `${message.id}:target`),
-    })
-    message.targetSlackTs = posted?.ts || null
-    saveStateNow(state)
-  }
+  // Skipped in a worker channel with collaborators; the skip is recorded.
+  await ensureCoordinatorMessageTargetCard({
+    state, task, message, post: postSlackMessage, clientId: teamAuditClientId, persist: () => saveStateNow(state),
+  })
   if (!(await validateCoordinatorTaskMessageTarget(task, target, expected))) {
-    // The worker can report and become dormant while the two Slack audit posts
+    // The worker can report and become dormant while the Slack audit posts
     // above are awaiting delivery. Re-read the journal now: a still-reserved
     // reported task is recoverable and must retain its pending message.
     if (durableAwaitingTarget()) {
+      const visible = message.targetSlackSkipped ? "visible in the coordinator's channel" : 'visible in both channels'
       throw standing
         ? new TeamError('worker_not_idle',
-          'The coordinator message is durable, visible in both channels, and will be delivered when the standing worker is next idle.', 409)
+          `The coordinator message is durable, ${visible}, and will be delivered when the standing worker is next idle.`, 409)
         : new TeamError('worker_dormant',
-          'The coordinator message is durable, visible in both channels, and will be delivered after the reserved worker session resumes.', 409)
+          `The coordinator message is durable, ${visible}, and will be delivered after the reserved worker session resumes.`, 409)
     }
     message.deliveryStatus = 'failed'
     message.deliveryError = 'The exact active worker session is no longer authoritative.'
@@ -5586,7 +5581,7 @@ function teamRuntimeContext(session) {
 
 async function dispatchTeamTask(task) {
   if (task.status !== 'queued') return false
-  if (!task.sourcePayloadSlackTs || !task.sourceSlackTs || !task.targetPayloadSlackTs || !task.targetSlackTs) {
+  if (!task.sourcePayloadSlackTs || !task.sourceSlackTs || !targetPayloadCardSettled(task) || !task.targetSlackTs) {
     try { await ensureTeamTaskAudit(task) }
     catch { return false }
   }
@@ -5817,7 +5812,7 @@ async function reconcileTeamTasks() {
             log('team turn report reconciliation failed', task.id, report.id, String(error?.message || error)))
         }
       }
-      if (task.sourcePayloadSlackTs && task.targetPayloadSlackTs &&
+      if (task.sourcePayloadSlackTs && targetPayloadCardSettled(task) &&
           Math.max(1, Number(task.payloadAuditInstructionVersion) || 1) !==
             Math.max(1, Number(task.instructionVersion) || 1)) {
         await updateTeamTaskPayloadAudit(task).catch(error =>

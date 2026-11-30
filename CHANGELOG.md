@@ -48,6 +48,27 @@ Notable changes to this project. Format based on
   - Those earlier entries lose their accounts when the task's next handover is
     recorded. Team context, peers, tree, receipts and schedules carry no account
     details.
+- A team worker channel with collaborators no longer shows the coordinator's
+  instructions. SAB posted each delegated task's full instruction and each
+  coordinator follow-up in the worker's channel as well as the coordinator's,
+  so a collaborator there could read everything the coordinator sent.
+  - In a worker channel with collaborators, the task card and the coordinator
+    message card are no longer posted, and a revised instruction no longer
+    edits or adds a card there. The coordinator's channel keeps its cards, and
+    the worker still receives every instruction and follow-up as its prompt.
+  - The worker channel keeps its task status card, with the task id and status
+    but without error or warning text, which can carry the coordinator's words,
+    such as a cancellation reason.
+  - A worker channel without collaborators keeps both cards, as before.
+  - The skip is decided when a card is due and recorded on the task, so the
+    task is dispatched and revised as usual. Cards posted earlier, or before
+    collaborators joined, stay as they are.
+  - SAB counts the collaborators it invited or the owner added. Those an
+    automation will invite count from the start, so the card for its first
+    task is not posted before they join. Someone added to the channel in Slack
+    alone is not counted.
+  - If the owner turns on file relay for such a worker, the task's files are
+    still uploaded to its channel.
 
 ## [2.5.2] — 2026-11-04
 
