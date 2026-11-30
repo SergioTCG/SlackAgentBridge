@@ -116,7 +116,7 @@ import {
 import { createPromptSubmitHandler } from './prompt-submit.mjs'
 import {
   createPayloadAuditUpdater, ensureCoordinatorMessageTargetCard, ensureTargetPayloadCard, targetPayloadCardSettled,
-  teamTargetCardSkipped, teamTaskPayloadText,
+  teamTargetCardSkipped, teamTaskPayloadText, workerStatusCardTask,
 } from './team-audit.mjs'
 import { validTeamCallerBinding } from './team-auth.mjs'
 import { isNestedProviderClaim } from './process-claims.mjs'
@@ -4923,7 +4923,7 @@ async function ensureTeamTaskAudit(task) {
     })
     if (!task.targetSlackTs) {
       const target = await postSlackMessage(task.targetChannel, {
-        text: `${teamTaskStatusText(task)}\n⬅️ <#${task.sourceChannel}>`,
+        text: `${teamTaskStatusText(workerStatusCardTask(state, task))}\n⬅️ <#${task.sourceChannel}>`,
         unfurl_links: false,
         client_msg_id: teamAuditClientId(task, 'target'),
       })
@@ -4963,7 +4963,7 @@ function updateTeamTaskPayloadAudit(task) {
 async function updateTeamTaskAudit(task) {
   const textFor = channel => channel === task.sourceChannel
     ? `${teamTaskStatusText(task)}\n➡️ <#${task.targetChannel}> (\`${task.targetAlias}\`)`
-    : `${teamTaskStatusText(task)}\n⬅️ <#${task.sourceChannel}>`
+    : `${teamTaskStatusText(workerStatusCardTask(state, task))}\n⬅️ <#${task.sourceChannel}>`
   let failure = null
   for (const [channel, ts] of [[task.sourceChannel, task.sourceSlackTs], [task.targetChannel, task.targetSlackTs]]) {
     if (!ts) continue

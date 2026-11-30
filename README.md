@@ -482,8 +482,8 @@ lateral authority. The JSON-safe `sab team` CLI supports peers, send, bounded
 filtered/paginated inbox, wait, reply/checkpoint, explicit complete/release,
 linked continuation, mutation receipts, queued-task cancel/replace, active-task
 messaging, drain/resume, and task-bound file transfer. Tasks are atomically
-journaled, visibly posted in both channels (in the coordinator's alone when the
-worker channel has collaborators), queued only for a safe idle worker,
+journaled, visibly posted in both channels (a worker channel with collaborators
+gets only the task's status card), queued only for a safe idle worker,
 correlated with provider-stable turn reports, and fenced against restart/stale
 leg duplication. A coordinator may wake a dormant worker only with
 `sab team wake --to ALIAS`, and only while that worker holds an active task in

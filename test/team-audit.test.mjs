@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   SLACK_UPDATE_TEXT_MAX, channelHasCollaborators, createPayloadAuditUpdater, ensureCoordinatorMessageTargetCard,
-  ensureTargetPayloadCard, targetPayloadCardSettled, teamTargetCardSkipped, teamTaskPayloadText,
+  ensureTargetPayloadCard, targetPayloadCardSettled, teamTargetCardSkipped, teamTaskPayloadText, workerStatusCardTask,
 } from '../daemon/team-audit.mjs'
 import {
   addTeamWorker, claimTeamTaskForSession, createTeam, createTeamTask, replaceQueuedTeamTask,
@@ -184,6 +184,38 @@ test('collaborators are read from the channel whitelist', () => {
   assert.equal(channelHasCollaborators({ whitelist: { C1: {} } }, 'C1'), false)
   assert.equal(channelHasCollaborators({}, 'C1'), false)
   assert.equal(channelHasCollaborators(undefined, 'C1'), false)
+})
+
+test('collaborators an automation will invite count before they are invited', () => {
+  const pending = { whitelist: {}, automations: { k: { channelId: 'C1', collaborators: [{ userId: 'U1', status: 'pending' }] } } }
+  assert.equal(channelHasCollaborators(pending, 'C1'), true)
+  assert.equal(channelHasCollaborators(pending, 'C2'), false)
+  assert.equal(channelHasCollaborators({ automations: { k: { channelId: 'C1', collaborators: [] } } }, 'C1'), false)
+  const unbound = { automations: { k: { channelId: null, collaborators: [{ userId: 'U1', status: 'pending' }] } } }
+  assert.equal(channelHasCollaborators(unbound, null), false, 'an automation without a channel yet matches no channel')
+  assert.equal(channelHasCollaborators(unbound, undefined), false)
+})
+
+test('the worker status card leaves out error and warning text where the task card is withheld', () => {
+  const guarded = newTask({ collaborators: { 'U-GUEST': 'Guest' } })
+  guarded.task.error = 'Cancelled for a reason in the coordinator\'s words.'
+  guarded.task.warning = 'A warning in the coordinator\'s words.'
+  const view = workerStatusCardTask(guarded.state, guarded.task)
+  assert.notEqual(view, guarded.task, 'the card text is rendered from a copy')
+  assert.equal(view.error, null)
+  assert.equal(view.warning, null)
+  assert.equal(view.id, guarded.task.id)
+  assert.equal(view.status, guarded.task.status)
+  assert.equal(guarded.task.error, 'Cancelled for a reason in the coordinator\'s words.', 'the task keeps its error')
+
+  // A recorded skip keeps the card short after the collaborators leave.
+  guarded.task.targetPayloadSkipped = true
+  delete guarded.state.whitelist['C-WORKER']
+  assert.equal(workerStatusCardTask(guarded.state, guarded.task).error, null)
+
+  const open = newTask()
+  open.task.error = 'Shown in a channel without collaborators.'
+  assert.equal(workerStatusCardTask(open.state, open.task), open.task)
 })
 
 test('a worker channel with collaborators gets no copy of the task instruction card', async () => {

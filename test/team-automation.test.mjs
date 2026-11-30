@@ -17,6 +17,7 @@ import {
   teamContext,
 } from '../daemon/teams.mjs'
 import { setContinuationMode } from '../daemon/team-continuation.mjs'
+import { channelHasCollaborators, ensureTargetPayloadCard } from '../daemon/team-audit.mjs'
 
 function teamState() {
   const state = {
@@ -209,6 +210,54 @@ test('a team-bound automation creates its channel, joins the team and queues its
   })
   assert.equal(status.channelName, 'cc-barrique-2995-vivian-holding-lines')
   assert.equal(status.prompt.status, 'team_task')
+})
+
+// Dispatch posts a task's cards before it checks the bootstrap hold, so the
+// worker channel's card for the first task is due before setup invites anyone.
+test('a team-bound automation keeps its first task card out of a channel it will invite collaborators to', async t => {
+  const workerCard = task => {
+    const posts = []
+    return {
+      posts,
+      ensure: () => ensureTargetPayloadCard({
+        state: task.state, task: task.task, clientId: () => 'client-id', persist: () => {},
+        post: async (channel, payload) => { posts.push([channel, payload.text]); return { ts: '1.000001' } },
+      }),
+    }
+  }
+  const f = automationFixture(t)
+  const { automation } = await f.lifecycle.submit(f.request(), { caller: f.caller })
+  await f.drain()
+  const task = f.state.teamTasks[automation.team.taskId]
+  assert.equal(bootstrapTaskHold(f.state, task), 'wait')
+  assert.equal(f.state.whitelist?.[automation.channelId], undefined, 'nobody is invited yet')
+  assert.equal(channelHasCollaborators(f.state, automation.channelId), true)
+  const card = workerCard({ state: f.state, task })
+  await card.ensure()
+  assert.deepEqual(card.posts, [], 'the instruction is not posted where the collaborator will read it')
+  assert.equal(task.targetPayloadSkipped, true)
+
+  const session = { id: 'native-1', channel: automation.channelId, tmux: automation.tmux, cwd: f.cwd, provider: 'claude', pid: 11 }
+  f.state.sessions[session.id] = session
+  f.state.channels[session.channel] = session.id
+  assert.equal(f.lifecycle.correlateSessionStart(session), true)
+  await f.drain()
+  assert.deepEqual(f.calls.invite, [[automation.channelId, 'U098WAUUX5M']])
+  assert.equal(bootstrapTaskHold(f.state, task), null)
+  await card.ensure()
+  assert.deepEqual(card.posts, [], 'the skip holds once setup has finished')
+
+  // Without collaborators the worker channel gets its card, as before.
+  const g = automationFixture(t)
+  const { automation: plain } = await g.lifecycle.submit(g.request({ collaborators: [] }), { caller: g.caller })
+  await g.drain()
+  const plainTask = g.state.teamTasks[plain.team.taskId]
+  assert.equal(channelHasCollaborators(g.state, plain.channelId), false)
+  const plainCard = workerCard({ state: g.state, task: plainTask })
+  await plainCard.ensure()
+  assert.equal(plainCard.posts.length, 1)
+  assert.equal(plainCard.posts[0][0], plain.channelId)
+  assert.match(plainCard.posts[0][1], /Implement issue 2995 and open a PR\./)
 })
 
 test('retries with the same external key are idempotent, and a different request conflicts', async t => {

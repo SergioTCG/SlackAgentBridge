@@ -732,12 +732,23 @@ test('worker channels with collaborators skip only the worker-side task and mess
   // The coordinator's cards and the worker's status card are still posted as before.
   assert.match(ensureAudit, /if \(!task\.sourcePayloadSlackTs\)[\s\S]*teamTaskPayloadText\(task, 'source'\)/)
   assert.match(ensureAudit, /if \(!task\.sourceSlackTs\)/)
-  assert.match(ensureAudit, /await ensureTargetPayloadCard\(\{[\s\S]*if \(!task\.targetSlackTs\)/)
+  // The helpers read the daemon's own state: anything else turns the skip off.
+  assert.match(ensureAudit, /await ensureTargetPayloadCard\(\{\s*state, task, post: postSlackMessage,[\s\S]*if \(!task\.targetSlackTs\)/)
   assert.doesNotMatch(ensureAudit, /teamTaskPayloadText\(task, 'target'\)/, 'the worker copy goes through the helper')
+  // The worker's status card is rendered without the error or warning text there.
+  assert.match(ensureAudit, /if \(!task\.targetSlackTs\)[\s\S]*teamTaskStatusText\(workerStatusCardTask\(state, task\)\)/)
+  const updateAudit = /async function updateTeamTaskAudit\([\s\S]*?\n}/.exec(daemon)?.[0] || ''
+  assert.match(updateAudit, /: `\$\{teamTaskStatusText\(workerStatusCardTask\(state, task\)\)\}\\n/)
+  assert.equal((daemon.match(/teamTaskStatusText\(workerStatusCardTask\(state, task\)\)/g) || []).length, 2)
 
   const delivery = /async function performCoordinatorTaskMessageDelivery\([\s\S]*?\n}/.exec(daemon)?.[0] || ''
-  assert.match(delivery, /if \(!message\.sourceSlackTs\)[\s\S]*Coordinator message to[\s\S]*await ensureCoordinatorMessageTargetCard\(\{/)
+  assert.match(delivery,
+    /if \(!message\.sourceSlackTs\)[\s\S]*Coordinator message to[\s\S]*await ensureCoordinatorMessageTargetCard\(\{\s*state, task, message, post: postSlackMessage,/)
   assert.doesNotMatch(delivery, /postSlackMessage\(task\.targetChannel/)
+  // A durable message's 409 says where it is visible.
+  assert.match(delivery, /const visible = message\.targetSlackSkipped \? "visible in the coordinator's channel" : 'visible in both channels'/)
+  assert.equal((delivery.match(/The coordinator message is durable, \$\{visible\}, and will be delivered/g) || []).length, 2)
+  assert.doesNotMatch(daemon, /durable, visible in both channels/)
 
   const dispatch = daemon.slice(daemon.indexOf('async function dispatchTeamTask('), daemon.indexOf('async function reconcileTeamTasks('))
   assert.match(dispatch, /!targetPayloadCardSettled\(task\)/, 'a recorded skip does not hold dispatch back')
@@ -748,4 +759,6 @@ test('worker channels with collaborators skip only the worker-side task and mess
   const audit = fs.readFileSync(new URL('../daemon/team-audit.mjs', import.meta.url), 'utf8')
   assert.match(audit, /if \(side === 'target' && skipTarget\(task\)\) continue/)
   assert.match(audit, /state\?\.whitelist\?\.\[channel\]/, 'collaborators are the channel whitelist')
+  assert.match(audit, /record\?\.channelId === channel && Array\.isArray\(record\.collaborators\)/,
+    'and those an automation for the channel will invite')
 })

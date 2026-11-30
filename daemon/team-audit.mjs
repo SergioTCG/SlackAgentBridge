@@ -24,15 +24,28 @@ export function teamTaskPayloadText(task, destination) {
 // worker channel's copies of the coordinator's task and message cards are
 // skipped there. The coordinator's channel keeps both, the status card still
 // posts, and the worker still receives every instruction as its prompt.
+// The collaborators an automation invites count from the moment it owns the
+// channel. Its first task can be due before they are invited, and Slack shows
+// them the channel's history once they join.
 export function channelHasCollaborators(state, channel) {
+  if (!channel) return false
   const collaborators = state?.whitelist?.[channel]
-  return !!collaborators && typeof collaborators === 'object' && Object.keys(collaborators).length > 0
+  if (collaborators && typeof collaborators === 'object' && Object.keys(collaborators).length > 0) return true
+  return Object.values(state?.automations || {}).some(record =>
+    record?.channelId === channel && Array.isArray(record.collaborators) && record.collaborators.length > 0)
 }
 
 // A skipped task card stays skipped for that task. A card posted before
 // collaborators joined is left as it was: revisions no longer edit it.
 export function teamTargetCardSkipped(state, task) {
   return task?.targetPayloadSkipped === true || channelHasCollaborators(state, task?.targetChannel)
+}
+
+// Where the worker channel's task card is withheld, its status card shows the
+// task id and status only: an error or a warning can carry the coordinator's
+// own words, such as a cancellation reason.
+export function workerStatusCardTask(state, task) {
+  return teamTargetCardSkipped(state, task) ? { ...task, error: null, warning: null } : task
 }
 
 // Dispatch and reconciliation wait for the worker channel's task card; a
