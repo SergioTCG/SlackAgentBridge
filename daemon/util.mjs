@@ -46,12 +46,41 @@ export function loadState() {
   }
 }
 let saveTimer = null
+// The text and file identity of the last write. Many callers save after work
+// that may have changed nothing; at tens of megabytes, encoding and writing an
+// unchanged file costs about as much again as serializing it. A save is
+// skipped only when its text is identical and the file on disk is still the
+// one this process wrote, so a removed or replaced file is always rewritten.
+let lastWrite = null
+let writeStats = { written: 0, unchanged: 0, ms: 0 }
+const fileIdentity = file => {
+  try {
+    const { ino, size, mtimeMs } = fs.statSync(file)
+    return `${ino}:${size}:${mtimeMs}`
+  } catch { return null }
+}
 function writeState(state) {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true })
-  const tmp = STATE_FILE + '.tmp'
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 })
-  fs.renameSync(tmp, STATE_FILE)
-  try { fs.chmodSync(STATE_FILE, 0o600) } catch {}
+  const started = performance.now()
+  try {
+    const text = JSON.stringify(state, null, 2)
+    if (lastWrite?.text === text && lastWrite.identity && fileIdentity(STATE_FILE) === lastWrite.identity) {
+      writeStats.unchanged++
+      return
+    }
+    fs.mkdirSync(CONFIG_DIR, { recursive: true })
+    const tmp = STATE_FILE + '.tmp'
+    fs.writeFileSync(tmp, text, { mode: 0o600 })
+    fs.renameSync(tmp, STATE_FILE)
+    try { fs.chmodSync(STATE_FILE, 0o600) } catch {}
+    lastWrite = { text, identity: fileIdentity(STATE_FILE) }
+    writeStats.written++
+  } finally { writeStats.ms += performance.now() - started }
+}
+// Saves since the last call: written, skipped as unchanged, and their total time.
+export function takeStateWriteStats() {
+  const stats = writeStats
+  writeStats = { written: 0, unchanged: 0, ms: 0 }
+  return stats
 }
 export function saveState(state) {
   clearTimeout(saveTimer)

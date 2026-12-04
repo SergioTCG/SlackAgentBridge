@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  BRIDGE, CONFIG_DIR, log, sleep, loadEnv, loadState, saveState, saveStateNow,
+  BRIDGE, CONFIG_DIR, log, sleep, loadEnv, loadState, saveState, saveStateNow, takeStateWriteStats,
   resolveClaudePid, resolveAgentPid, pidAlive, gitInfo, gitStatusText, gitBranch, channelName,
   tmuxSendCommand, tmuxAlive, tmuxKill, tmuxCapture, tmuxInterrupt, tmuxPaste,
   spawnSession, clearKillOnClose, execFile, availableModels, tmuxTitle, safeAccount,
@@ -101,6 +101,7 @@ import { readAccountRegistry, readPrivateAccountFile, manageAccountRegistry } fr
 import { accountCredentialReference, claudeNativeConfigFile, claudeProfileHome, seedClaudeFirstRunState } from './account-profiles.mjs'
 import { assertTaskMaintenance, taskMaintenancePending, taskMaintenanceClaimAllowed, proveIdleTaskProcessTree } from './account-task-maintenance.mjs'
 import { handleTeamHttp } from './team-http.mjs'
+import { startEventLoopWatch } from './event-loop-watch.mjs'
 import {
   failEndedTaskMessage, knownUndeliveredTeamMessage, recoverInterruptedTeamMessage, teamMessageFailureDisposition,
   teamReportLifecycleNotice, undeliveredTeamMessagePredecessor,
@@ -10241,6 +10242,9 @@ setInterval(async () => {
     await Promise.allSettled(sessions.map(session => reconcileCodexFooter(session)))
   } finally { codexFooterSweepRunning = false }
 }, 5000).unref?.()
+
+// A stall that blocks Slack's acks shows up in daemon.log within a minute.
+startEventLoopWatch({ log, takeWriteStats: takeStateWriteStats })
 
 // ---- boot -------------------------------------------------------------------
 ;(async () => {

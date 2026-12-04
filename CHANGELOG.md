@@ -6,6 +6,18 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Changed
+
+- Saving state that has not changed no longer rewrites `state.json`. Many
+  saves change nothing, and with a state file of tens of megabytes, encoding
+  and writing it costs about as much again as serializing it. A file that was
+  removed or edited by hand since the daemon last wrote it is still always
+  rewritten.
+- `daemon.log` reports a blocked daemon: at most once a minute, when the event
+  loop was blocked for a second or more, with how many state saves ran and how
+  long they took. A blocked daemon used to show only as slash commands failing
+  with "the app did not respond" and Slack reconnects.
+
 ### Fixed
 
 - A starting Claude session no longer reads its MCP config empty and starts
