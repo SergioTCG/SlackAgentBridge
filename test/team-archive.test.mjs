@@ -177,6 +177,22 @@ test('an archive is synced to disk, file then folder, before its texts leave sta
   assert.equal(textInState(), false)
 })
 
+test('a folder sync the filesystem does not support still archives; any other sync error does not', t => {
+  const fsync = fs.fsyncSync
+  for (const [code, archives] of [['EINVAL', true], ['ENOTSUP', true], ['EIO', false]]) {
+    const dir = archiveDir(t)
+    const { task, due } = endedTask()
+    const mock = t.mock.method(fs, 'fsyncSync', fd => {
+      if (fs.fstatSync(fd).isDirectory()) throw Object.assign(new Error(code), { code })
+      return fsync(fd)
+    })
+    if (archives) assert.equal(archiveTaskText(task, { dir, now: due }), 3, code)
+    else assert.throws(() => archiveTaskText(task, { dir, now: due }), error => error.code === code)
+    assert.equal(typeof task.replies[0].text === 'string', !archives, code)
+    mock.mock.restore()
+  }
+})
+
 // A journal of ended, settled tasks, all due for archiving at `due`.
 function journal(count) {
   const state = { teamTasks: {} }
@@ -358,8 +374,11 @@ test('the daemon archives on every sweep, removes archives with tasks and builds
     'a bootstrap removes pruned tasks\' files only after the automation journal is saved')
   // A retried coordinator message of an ended task fails before any card could show its archived text.
   const deliver = /async function performCoordinatorTaskMessageDelivery\(task, message\) \{[\s\S]*?\n\}/.exec(daemon)?.[0] || ''
-  assert.match(deliver, /^async function performCoordinatorTaskMessageDelivery\(task, message\) \{\n {2}if \(message\.deliveryStatus === 'delivered'\) return true\n(?: {2}\/\/.*\n)+ {2}if \(!isWorkerBoundTeamTask\(task\)\) \{\n {4}if \(failEndedTaskMessage\(message\)\) saveStateNow\(state\)\n {4}throw new TeamError\('task_not_active'/)
-  assert.ok(deliver.indexOf('isWorkerBoundTeamTask(task)') < deliver.indexOf('postSlackMessage('))
+  assert.match(deliver, /\n {2}if \(!isWorkerBoundTeamTask\(task\)\) \{\n {4}if \(failEndedTaskMessage\(message\)\) saveStateNow\(state\)\n {4}throw new TeamError\('task_not_active', message\.deliveryError \|\| /)
+  const guard = deliver.indexOf('if (!isWorkerBoundTeamTask(task))')
+  assert.ok(guard > deliver.indexOf('if (recoverInterruptedTeamMessage(message))'), 'uncertain and interrupted messages keep their own errors')
+  assert.ok(guard < deliver.indexOf('postSlackMessage(') && guard < deliver.indexOf('ensureCoordinatorMessageTargetCard('),
+    'no card is posted for a message of an ended task')
   const daemonDir = new URL('../daemon/', import.meta.url)
   for (const name of fs.readdirSync(daemonDir).filter(name => name.endsWith('.mjs') && !['daemon.mjs', 'teams.mjs'].includes(name))) {
     assert.doesNotMatch(fs.readFileSync(new URL(name, daemonDir), 'utf8'), /\bpublicTeam(?:Task|Reply|Message)\b/, `${name} builds no task view of its own`)

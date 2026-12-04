@@ -5376,13 +5376,6 @@ async function injectCoordinatorTaskMessageOnce(task, target, expected, prompt, 
 
 async function performCoordinatorTaskMessageDelivery(task, message) {
   if (message.deliveryStatus === 'delivered') return true
-  // An idempotent retry can reach here after its task ended. The message can
-  // never be delivered then, and its text may already be archived, so it fails
-  // as the reconciler fails it, before any card is posted.
-  if (!isWorkerBoundTeamTask(task)) {
-    if (failEndedTaskMessage(message)) saveStateNow(state)
-    throw new TeamError('task_not_active', 'Only an active task accepts coordinator messages.', 409)
-  }
   if (message.providerDeliveryStatus === 'uncertain') {
     throw new TeamError('task_message_uncertain',
       message.deliveryError || 'Provider delivery outcome is uncertain; SAB will not replay this task message.', 409)
@@ -5390,6 +5383,13 @@ async function performCoordinatorTaskMessageDelivery(task, message) {
   if (recoverInterruptedTeamMessage(message)) {
     saveStateNow(state)
     throw new TeamError('task_message_uncertain', message.deliveryError, 409)
+  }
+  // An idempotent retry can reach here after its task ended. The message can
+  // never be delivered then, and its text may already be archived, so it fails
+  // as the reconciler fails it, before any card is posted.
+  if (!isWorkerBoundTeamTask(task)) {
+    if (failEndedTaskMessage(message)) saveStateNow(state)
+    throw new TeamError('task_not_active', message.deliveryError || 'Only an active task accepts coordinator messages.', 409)
   }
   const target = state.sessions?.[task.targetSessionId]
   const expected = target ? Object.freeze({

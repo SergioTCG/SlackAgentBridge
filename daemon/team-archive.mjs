@@ -84,10 +84,14 @@ export function archiveTaskText(task, { dir, now = Date.now() } = {}) {
   return moved.length
 }
 
-// Makes the rename itself durable.
+// Makes the rename itself durable. A filesystem that cannot sync a folder says
+// so with EINVAL or ENOTSUP; the file itself is already synced then, and
+// failing would only rewrite the same archive on every sweep.
 function syncDirectory(dir) {
   const fd = fs.openSync(dir, 'r')
-  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
+  try { fs.fsyncSync(fd) }
+  catch (error) { if (!['EINVAL', 'ENOTSUP'].includes(error?.code)) throw error }
+  finally { fs.closeSync(fd) }
 }
 
 function restored(entry, field, archive, list) {

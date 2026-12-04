@@ -33,10 +33,11 @@ Notable changes to this project. Format based on
 
 ### Fixed
 
-- Retrying `sab team message` for a task that has already ended no longer
-  posts that message's Slack cards before failing. It now fails at once with
-  `task_not_active`, the answer a new message to that task gets, and the
-  message is marked failed as the reconciler marks it.
+- Retrying `sab team message` for a message that was not delivered before
+  its task ended no longer posts that message's Slack cards before failing.
+  It now fails at once with `task_not_active` and the reason the message
+  failed, and the message is marked failed as the reconciler marks it. A
+  retry of a delivered message still succeeds.
 - A starting Claude session no longer reads its MCP config empty and starts
   without the slack-bridge server. Every launch rewrote the shared
   `mcp.json` in place, and a Claude starting during another launch's rewrite
