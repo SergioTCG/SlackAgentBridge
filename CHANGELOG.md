@@ -17,6 +17,16 @@ Notable changes to this project. Format based on
   loop was blocked for a second or more, with how many state saves ran and how
   long they took. A blocked daemon used to show only as slash commands failing
   with "the app did not respond" and Slack reconnects.
+- An ended team task's texts no longer stay in `state.json` until the task
+  expires. An hour after a task ends with every delivery settled, its worker
+  replies, coordinator messages and turn reports move to one private file per
+  task under `~/.config/ccs/team-archive/`. Task views, `sab team` responses
+  and retries read them from there and show the same task as before. The
+  bridge rewrites the whole state file on every save, and these texts were
+  half of it: on one install, 37.2 MB became 19.0 MB. Request IDs, delivery
+  states and Slack timestamps stay in the state file, so retries and recovery
+  work as before. Tasks that ended before the update move on the first
+  reconciliation sweeps after it, 25 at a time.
 
 ### Fixed
 

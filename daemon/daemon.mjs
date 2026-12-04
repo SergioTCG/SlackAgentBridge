@@ -138,7 +138,8 @@ import {
   consumeCoordinatorDispatch, coordinatorPromptContext,
   coordinatorTaskMessagePrompt, createTeam, createTeamTask, delegatedTaskPrompt, failTeamTask, markTeamTaskRunning,
   normalizeTeamAlias,
-  isActiveTeamTask, isTerminalTeamTask, isWorkerBoundTeamTask, publicTeamMessage, publicTeamReply, publicTeamTask,
+  isActiveTeamTask, isTerminalTeamTask, isWorkerBoundTeamTask,
+  publicTeamMessage as publicTeamMessageView, publicTeamReply as publicTeamReplyView, publicTeamTask as publicTeamTaskView,
   reconcileTeamSessionBindings,
   deferCoordinatorTaskMessageDelivery, releaseTeamTask, removeTeamWorker, replaceQueuedTeamTask, reportTeamTaskTurn,
   requestTeamTaskCompletion,
@@ -191,6 +192,20 @@ import {
   terminateAutomationTmux,
   validateAutomationStopTarget,
 } from './automation-stop.mjs'
+import {
+  archiveTaskText, removeTaskArchive, sweepOrphanTaskArchives, taskTextArchivable, teamArchiveDir,
+  withArchivedEntryText, withArchivedText,
+} from './team-archive.mjs'
+
+// Ended tasks' texts live in one file per task (team-archive.mjs). Every view
+// puts them back, so callers see the same task either way.
+const TEAM_ARCHIVE_DIR = teamArchiveDir(CONFIG_DIR)
+const publicTeamTask = (task, callerChannel) =>
+  publicTeamTaskView(withArchivedText(task, { dir: TEAM_ARCHIVE_DIR }), callerChannel)
+const publicTeamReply = (task, reply, callerChannel) =>
+  publicTeamReplyView(task, withArchivedEntryText(task, 'replies', reply, { dir: TEAM_ARCHIVE_DIR }), callerChannel)
+const publicTeamMessage = (message, task = null) =>
+  publicTeamMessageView(task ? withArchivedEntryText(task, 'messages', message, { dir: TEAM_ARCHIVE_DIR }) : message)
 
 loadEnv()
 let USER = process.env.SLACK_USER_ID // unset on fresh installs until /sab-claim
@@ -5066,6 +5081,8 @@ function removeTeamFiles(id) {
 function removeTeamTaskFiles(task) {
   try { deleteTeamTaskFiles(CONFIG_DIR, task) }
   catch (error) { log('team task file cleanup failed', task?.id, String(error?.message || error)) }
+  try { removeTaskArchive(task?.id, { dir: TEAM_ARCHIVE_DIR }) }
+  catch (error) { log('team task archive cleanup failed', task?.id, String(error?.message || error)) }
 }
 
 function stageTeamFiles(session, requestedPaths, id) {
@@ -5939,7 +5956,41 @@ async function reconcileTeamTasks() {
         }
       }
     }
+    archiveEndedTaskTexts(now)
   } finally { teamReconcileRunning = false }
+}
+
+// Settled ended tasks' texts leave state.json (team-archive.mjs). Bounded per
+// sweep, with one deferred save for the batch: each archive file is already
+// complete on disk, and a lost save only leaves texts for a later sweep. A
+// failure is the disk's, not the task's, so it ends the sweep's batch and is
+// logged once until an archive succeeds again.
+const TEAM_ARCHIVE_BATCH = 25
+const TEAM_ARCHIVE_ORPHAN_SWEEP_MS = 60 * 60 * 1000
+let teamArchiveFailing = false
+let teamArchiveOrphanSweepAt = 0
+function archiveEndedTaskTexts(now = Date.now()) {
+  let attempts = 0, archived = 0
+  for (const task of Object.values(state.teamTasks || {})) {
+    if (attempts >= TEAM_ARCHIVE_BATCH) break
+    if (taskMaintenancePending(state, task) || !taskTextArchivable(task, now)) continue
+    attempts++
+    try {
+      if (archiveTaskText(task, { dir: TEAM_ARCHIVE_DIR, now })) archived++
+      teamArchiveFailing = false
+    } catch (error) {
+      if (!teamArchiveFailing) log('team task text archive deferred', task.id, String(error?.code || error?.message || error))
+      teamArchiveFailing = true
+      break
+    }
+  }
+  if (archived) saveState(state)
+  if (now - teamArchiveOrphanSweepAt >= TEAM_ARCHIVE_ORPHAN_SWEEP_MS) {
+    teamArchiveOrphanSweepAt = now
+    try { sweepOrphanTaskArchives(state, { dir: TEAM_ARCHIVE_DIR }) }
+    catch (error) { log('team task archive sweep failed', String(error?.code || error?.message || error)) }
+  }
+  return archived
 }
 
 function startTeamReconciler() {
@@ -6794,7 +6845,7 @@ const teamService = {
       log('queued coordinator task message for later ordered delivery', task.id, result.message.id, error.code)
     }
     return {
-      message: publicTeamMessage(result.message),
+      message: publicTeamMessage(result.message, task),
       task: publicTeamTask(task, session.channel), created: result.created,
       mutation: acceptedTeamMutation(session, task, request.requestId),
     }

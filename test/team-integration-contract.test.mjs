@@ -724,7 +724,7 @@ test('single-entry team responses never depend on the bounded task view', () => 
   assert.doesNotMatch(daemon, /publicTeamTask\([^)]*\)\.(?:replies|messages)\b/,
     'a reply or message response must map its exact entry, which may be older than the view window')
   assert.match(daemon, /reply: publicTeamReply\(task, appended\.reply, task\.sourceChannel\)/)
-  assert.match(daemon, /message: publicTeamMessage\(result\.message\)/)
+  assert.match(daemon, /message: publicTeamMessage\(result\.message, task\)/)
 })
 
 test('worker channels with collaborators skip only the worker-side task and message cards', () => {
