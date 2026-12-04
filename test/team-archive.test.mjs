@@ -4,8 +4,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
-  ARCHIVED_TEXT_MISSING, TEAM_ARCHIVE_GRACE_MS, archiveTaskText, removeTaskArchive, sweepOrphanTaskArchives,
-  taskTextArchivable, teamArchiveDir, withArchivedEntryText, withArchivedText,
+  ARCHIVED_TEXT_MISSING, TEAM_ARCHIVE_BATCH, TEAM_ARCHIVE_GRACE_MS, TEAM_ARCHIVE_ORPHAN_SWEEP_MS, archiveTaskText,
+  createTeamTextArchiver, removeTaskArchive, sweepOrphanTaskArchives, taskTextArchivable, teamArchiveDir,
+  withArchivedEntryText, withArchivedText,
 } from '../daemon/team-archive.mjs'
 import {
   addTeamWorker, appendCoordinatorTaskMessage, appendTeamTaskReply, beginCoordinatorTaskMessageDelivery,
@@ -140,14 +141,122 @@ test('only a settled ended task past its grace hour has texts to archive', t => 
   assert.throws(() => archiveTaskText(task, { now: due }), /team_archive_dir_required/)
 })
 
-test('a failed archive write leaves every text in state', t => {
+test('an archive that fails at the folder, the write or the rename leaves every text in state', t => {
+  const failures = {
+    folder: dir => { fs.mkdirSync(path.dirname(dir), { recursive: true }); fs.writeFileSync(dir, 'not a directory') },
+    write: dir => fs.mkdirSync(path.join(dir, 'task_archive.json.tmp'), { recursive: true }),
+    rename: dir => fs.mkdirSync(path.join(dir, 'task_archive.json', 'occupied'), { recursive: true }),
+  }
+  for (const [stage, fail] of Object.entries(failures)) {
+    const dir = archiveDir(t)
+    fail(dir)
+    const { task, due } = endedTask()
+    const record = JSON.stringify(task)
+    assert.throws(() => archiveTaskText(task, { dir, now: due }), stage)
+    assert.equal(JSON.stringify(task), record, stage)
+    assert.equal(taskTextArchivable(task, due), true, `${stage}: a later sweep tries again`)
+  }
+})
+
+test('an archive is synced to disk, file then folder, before its texts leave state', t => {
   const dir = archiveDir(t)
+  const { task, due } = endedTask()
+  const events = []
+  const textInState = () => typeof task.replies[0].text === 'string'
+  const fsync = fs.fsyncSync, rename = fs.renameSync
+  t.mock.method(fs, 'fsyncSync', fd => {
+    events.push([fs.fstatSync(fd).isDirectory() ? 'sync folder' : 'sync file', textInState()])
+    return fsync(fd)
+  })
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    events.push(['rename', textInState()])
+    return rename(from, to)
+  })
+  assert.equal(archiveTaskText(task, { dir, now: due }), 3)
+  assert.deepEqual(events, [['sync file', true], ['rename', true], ['sync folder', true]])
+  assert.equal(textInState(), false)
+})
+
+// A journal of ended, settled tasks, all due for archiving at `due`.
+function journal(count) {
+  const state = { teamTasks: {} }
+  let due = 0
+  for (let i = 0; i < count; i++) {
+    const made = endedTask({ id: `task_batch_${i}` })
+    state.teamTasks[made.task.id] = made.task
+    due = made.due
+  }
+  return { state, due }
+}
+
+test('the archiver tries a bounded batch per sweep with one save, and skips held tasks', t => {
+  const dir = archiveDir(t)
+  const { state, due } = journal(TEAM_ARCHIVE_BATCH + 3)
+  const held = 'task_batch_1'
+  const saves = []
+  const lines = []
+  const archiver = createTeamTextArchiver({
+    dir, log: (...line) => lines.push(line), save: () => saves.push(1), held: task => task.id === held,
+  })
+  const archivedIds = () => Object.values(state.teamTasks).filter(task => task.replies[0].textArchived).map(task => task.id)
+
+  assert.equal(archiver.sweep(state, due), TEAM_ARCHIVE_BATCH)
+  assert.equal(saves.length, 1, 'one deferred save for the whole batch')
+  assert.equal(archivedIds().includes(held), false)
+  assert.equal(archiver.sweep(state, due), 2)
+  assert.equal(saves.length, 2)
+  assert.equal(archiver.sweep(state, due), 0)
+  assert.equal(saves.length, 2, 'a sweep that archives nothing saves nothing')
+  assert.equal(archivedIds().length, TEAM_ARCHIVE_BATCH + 2)
+  assert.equal(state.teamTasks[held].replies[0].text, REPLY, 'a task under account maintenance keeps its texts')
+  assert.deepEqual(lines, [])
+  assert.throws(() => createTeamTextArchiver({ dir, log: () => {} }), /team_archiver_dependencies_required/)
+})
+
+test('an archive failure ends the batch and is logged once until an archive succeeds again', t => {
+  const dir = archiveDir(t)
+  const { state, due } = journal(3)
+  const lines = []
+  const saves = []
+  let considered = 0
+  const archiver = createTeamTextArchiver({
+    dir, log: (...line) => lines.push(line), save: () => saves.push(1), held: () => { considered++; return false },
+  })
   fs.mkdirSync(path.dirname(dir), { recursive: true })
   fs.writeFileSync(dir, 'not a directory')
-  const { task, due } = endedTask()
-  const record = JSON.stringify(task)
-  assert.throws(() => archiveTaskText(task, { dir, now: due }))
-  assert.equal(JSON.stringify(task), record)
+
+  assert.equal(archiver.sweep(state, due), 0)
+  assert.equal(considered, 1, 'the batch stopped at its first failure')
+  assert.equal(archiver.sweep(state, due), 0)
+  assert.equal(lines.length, 1, lines.map(line => line.join(' ')).join('\n'))
+  assert.equal(lines[0][0], 'team task text archive deferred')
+  assert.equal(lines[0][1], 'task_batch_0')
+  assert.equal(saves.length, 0)
+
+  fs.rmSync(dir)
+  assert.equal(archiver.sweep(state, due), 3)
+  fs.rmSync(dir, { recursive: true })
+  fs.writeFileSync(dir, 'not a directory')
+  state.teamTasks.task_batch_0.replies.push({ ...state.teamTasks.task_batch_0.replies[0], id: 'reply_late', text: 'Late.' })
+  delete state.teamTasks.task_batch_0.replies[1].textArchived
+  assert.equal(archiver.sweep(state, due), 0)
+  assert.equal(lines.length, 2, 'a new failure after a success is logged again')
+})
+
+test('the archiver sweeps orphan archives on its first sweep and then hourly', t => {
+  const dir = archiveDir(t)
+  const { state, due } = journal(1)
+  const archiver = createTeamTextArchiver({ dir, log: () => {}, save: () => {} })
+  fs.mkdirSync(dir, { recursive: true })
+  const orphan = path.join(dir, 'task_gone.json')
+  fs.writeFileSync(orphan, '{}')
+  archiver.sweep(state, due)
+  assert.equal(fs.existsSync(orphan), false)
+  fs.writeFileSync(orphan, '{}')
+  archiver.sweep(state, due + TEAM_ARCHIVE_ORPHAN_SWEEP_MS - 1)
+  assert.equal(fs.existsSync(orphan), true, 'not again within the hour')
+  archiver.sweep(state, due + TEAM_ARCHIVE_ORPHAN_SWEEP_MS)
+  assert.equal(fs.existsSync(orphan), false)
 })
 
 test('a missing, damaged or foreign archive shows a marker, never another text', t => {
@@ -242,9 +351,15 @@ test('the daemon archives on every sweep, removes archives with tasks and builds
     assert.equal(daemon.split(`${name}(`).length - 1, 1, `${name} is called only by its archive-aware wrapper`)
   }
   assert.match(daemon, /message: publicTeamMessage\(result\.message, task\)/)
-  assert.match(daemon, /\n {4}archiveEndedTaskTexts\(now\)\n {2}\} finally \{ teamReconcileRunning = false \}/)
-  assert.match(daemon, /if \(taskMaintenancePending\(state, task\) \|\| !taskTextArchivable\(task, now\)\) continue/)
+  assert.match(daemon, /const teamTextArchiver = createTeamTextArchiver\(\{\n {2}dir: TEAM_ARCHIVE_DIR, log, save: \(\) => saveState\(state\), held: task => taskMaintenancePending\(state, task\),\n\}\)/)
+  assert.match(daemon, /\n {4}teamTextArchiver\.sweep\(state, now\)\n {2}\} finally \{ teamReconcileRunning = false \}/)
   assert.match(daemon, /function removeTeamTaskFiles\(task\) \{[^}]+\}[^}]+\}\n {2}try \{ removeTaskArchive\(task\?\.id, \{ dir: TEAM_ARCHIVE_DIR \}\) \}/)
+  assert.match(daemon, /removeTaskFiles: task => setImmediate\(\(\) => removeTeamTaskFiles\(task\)\),/,
+    'a bootstrap removes pruned tasks\' files only after the automation journal is saved')
+  // A retried coordinator message of an ended task fails before any card could show its archived text.
+  const deliver = /async function performCoordinatorTaskMessageDelivery\(task, message\) \{[\s\S]*?\n\}/.exec(daemon)?.[0] || ''
+  assert.match(deliver, /^async function performCoordinatorTaskMessageDelivery\(task, message\) \{\n {2}if \(message\.deliveryStatus === 'delivered'\) return true\n(?: {2}\/\/.*\n)+ {2}if \(!isWorkerBoundTeamTask\(task\)\) \{\n {4}if \(failEndedTaskMessage\(message\)\) saveStateNow\(state\)\n {4}throw new TeamError\('task_not_active'/)
+  assert.ok(deliver.indexOf('isWorkerBoundTeamTask(task)') < deliver.indexOf('postSlackMessage('))
   const daemonDir = new URL('../daemon/', import.meta.url)
   for (const name of fs.readdirSync(daemonDir).filter(name => name.endsWith('.mjs') && !['daemon.mjs', 'teams.mjs'].includes(name))) {
     assert.doesNotMatch(fs.readFileSync(new URL(name, daemonDir), 'utf8'), /\bpublicTeam(?:Task|Reply|Message)\b/, `${name} builds no task view of its own`)

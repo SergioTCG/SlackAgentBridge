@@ -25,11 +25,18 @@ Notable changes to this project. Format based on
   bridge rewrites the whole state file on every save, and these texts were
   half of it: on one install, 37.2 MB became 19.0 MB. Request IDs, delivery
   states and Slack timestamps stay in the state file, so retries and recovery
-  work as before. Tasks that ended before the update move on the first
-  reconciliation sweeps after it, 25 at a time.
+  work as before. Each archive file is synced to disk before its texts leave
+  the state file. Tasks that ended before the update move on the first
+  reconciliation sweeps after it, 10 every three seconds. A daemon rolled back
+  to an earlier version shows no text for archived entries; upgrading again
+  shows them again, as long as `team-archive/` is kept.
 
 ### Fixed
 
+- Retrying `sab team message` for a task that has already ended no longer
+  posts that message's Slack cards before failing. It now fails at once with
+  `task_not_active`, the answer a new message to that task gets, and the
+  message is marked failed as the reconciler marks it.
 - A starting Claude session no longer reads its MCP config empty and starts
   without the slack-bridge server. Every launch rewrote the shared
   `mcp.json` in place, and a Claude starting during another launch's rewrite

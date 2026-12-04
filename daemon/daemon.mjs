@@ -193,13 +193,15 @@ import {
   validateAutomationStopTarget,
 } from './automation-stop.mjs'
 import {
-  archiveTaskText, removeTaskArchive, sweepOrphanTaskArchives, taskTextArchivable, teamArchiveDir,
-  withArchivedEntryText, withArchivedText,
+  createTeamTextArchiver, removeTaskArchive, teamArchiveDir, withArchivedEntryText, withArchivedText,
 } from './team-archive.mjs'
 
 // Ended tasks' texts live in one file per task (team-archive.mjs). Every view
 // puts them back, so callers see the same task either way.
 const TEAM_ARCHIVE_DIR = teamArchiveDir(CONFIG_DIR)
+const teamTextArchiver = createTeamTextArchiver({
+  dir: TEAM_ARCHIVE_DIR, log, save: () => saveState(state), held: task => taskMaintenancePending(state, task),
+})
 const publicTeamTask = (task, callerChannel) =>
   publicTeamTaskView(withArchivedText(task, { dir: TEAM_ARCHIVE_DIR }), callerChannel)
 const publicTeamReply = (task, reply, callerChannel) =>
@@ -5374,6 +5376,13 @@ async function injectCoordinatorTaskMessageOnce(task, target, expected, prompt, 
 
 async function performCoordinatorTaskMessageDelivery(task, message) {
   if (message.deliveryStatus === 'delivered') return true
+  // An idempotent retry can reach here after its task ended. The message can
+  // never be delivered then, and its text may already be archived, so it fails
+  // as the reconciler fails it, before any card is posted.
+  if (!isWorkerBoundTeamTask(task)) {
+    if (failEndedTaskMessage(message)) saveStateNow(state)
+    throw new TeamError('task_not_active', 'Only an active task accepts coordinator messages.', 409)
+  }
   if (message.providerDeliveryStatus === 'uncertain') {
     throw new TeamError('task_message_uncertain',
       message.deliveryError || 'Provider delivery outcome is uncertain; SAB will not replay this task message.', 409)
@@ -5956,41 +5965,9 @@ async function reconcileTeamTasks() {
         }
       }
     }
-    archiveEndedTaskTexts(now)
+    // Settled ended tasks' texts leave state.json, a bounded batch per sweep.
+    teamTextArchiver.sweep(state, now)
   } finally { teamReconcileRunning = false }
-}
-
-// Settled ended tasks' texts leave state.json (team-archive.mjs). Bounded per
-// sweep, with one deferred save for the batch: each archive file is already
-// complete on disk, and a lost save only leaves texts for a later sweep. A
-// failure is the disk's, not the task's, so it ends the sweep's batch and is
-// logged once until an archive succeeds again.
-const TEAM_ARCHIVE_BATCH = 25
-const TEAM_ARCHIVE_ORPHAN_SWEEP_MS = 60 * 60 * 1000
-let teamArchiveFailing = false
-let teamArchiveOrphanSweepAt = 0
-function archiveEndedTaskTexts(now = Date.now()) {
-  let attempts = 0, archived = 0
-  for (const task of Object.values(state.teamTasks || {})) {
-    if (attempts >= TEAM_ARCHIVE_BATCH) break
-    if (taskMaintenancePending(state, task) || !taskTextArchivable(task, now)) continue
-    attempts++
-    try {
-      if (archiveTaskText(task, { dir: TEAM_ARCHIVE_DIR, now })) archived++
-      teamArchiveFailing = false
-    } catch (error) {
-      if (!teamArchiveFailing) log('team task text archive deferred', task.id, String(error?.code || error?.message || error))
-      teamArchiveFailing = true
-      break
-    }
-  }
-  if (archived) saveState(state)
-  if (now - teamArchiveOrphanSweepAt >= TEAM_ARCHIVE_ORPHAN_SWEEP_MS) {
-    teamArchiveOrphanSweepAt = now
-    try { sweepOrphanTaskArchives(state, { dir: TEAM_ARCHIVE_DIR }) }
-    catch (error) { log('team task archive sweep failed', String(error?.code || error?.message || error)) }
-  }
-  return archived
 }
 
 function startTeamReconciler() {
@@ -9081,7 +9058,9 @@ const automationTeamBootstrap = createAutomationTeamBootstrap({
   resolveCaller: caller => resolveTeamCaller(caller),
   requireDispatch: (session, team) => requireCoordinatorDispatch(session, team),
   switching: session => Boolean(activeTransition(session.channel) || switchingSids.has(session.id)),
-  removeTaskFiles: task => removeTeamTaskFiles(task),
+  // A bootstrap prunes tasks inside the automation's journal update, and that
+  // update is saved synchronously after it: their files go only after the save.
+  removeTaskFiles: task => setImmediate(() => removeTeamTaskFiles(task)),
   ready: () => setImmediate(() => reconcileTeamTasks().catch(error => log('team bootstrap dispatch failed', String(error)))),
   joined: async record => {
     const team = state.teams?.[record.team.teamId]

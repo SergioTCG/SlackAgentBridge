@@ -44,9 +44,11 @@ function readArchive(dir, taskId) {
   } catch { return null }
 }
 
-// The archive file is complete on disk before any text leaves the task, so a
-// crash in between only leaves the texts in state for a later sweep. Returns
-// how many texts moved.
+// The archive file is complete and synced to disk before any text leaves the
+// task, so neither a crash nor a power loss in between can lose a text: at
+// worst the texts stay in state for a later sweep. Each synced write costs
+// about 11 ms on an internal Mac SSD (Node's fsync is F_FULLFSYNC there).
+// Returns how many texts moved.
 export function archiveTaskText(task, { dir, now = Date.now() } = {}) {
   if (!dir) throw new Error('team_archive_dir_required')
   if (!taskTextArchivable(task, now)) return 0
@@ -65,16 +67,27 @@ export function archiveTaskText(task, { dir, now = Date.now() } = {}) {
   try { fs.chmodSync(dir, 0o700) } catch {}
   const file = archiveFile(dir, task.id)
   const tmp = `${file}.tmp`
-  fs.writeFileSync(tmp, JSON.stringify({
-    version: 1, taskId: task.id, teamId: task.teamId || null, archivedAt: new Date(now).toISOString(), texts,
-  }), { mode: 0o600 })
+  const fd = fs.openSync(tmp, 'w', 0o600)
+  try {
+    fs.writeFileSync(fd, JSON.stringify({
+      version: 1, taskId: task.id, teamId: task.teamId || null, archivedAt: new Date(now).toISOString(), texts,
+    }))
+    fs.fsyncSync(fd)
+  } finally { fs.closeSync(fd) }
   fs.renameSync(tmp, file)
   try { fs.chmodSync(file, 0o600) } catch {}
+  syncDirectory(dir)
   for (const [entry, field] of moved) {
     delete entry[field]
     entry[flagOf(field)] = true
   }
   return moved.length
+}
+
+// Makes the rename itself durable.
+function syncDirectory(dir) {
+  const fd = fs.openSync(dir, 'r')
+  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
 }
 
 function restored(entry, field, archive, list) {
@@ -126,4 +139,45 @@ export function sweepOrphanTaskArchives(state, { dir } = {}) {
     removed++
   }
   return removed
+}
+
+// The reconciler's archiving, once per sweep. At most `batch` tasks are tried,
+// whose synced writes block the event loop for about 11 ms each, with one
+// deferred state save for them all: each archive file is already on disk, and
+// a lost save only leaves texts for a later sweep. A failure is the disk's,
+// not the task's, so it ends the sweep's batch and is logged once until an
+// archive succeeds again. A task held by account maintenance is skipped.
+export const TEAM_ARCHIVE_BATCH = 10
+export const TEAM_ARCHIVE_ORPHAN_SWEEP_MS = 60 * 60 * 1000
+export function createTeamTextArchiver({
+  dir, log, save, held = () => false, batch = TEAM_ARCHIVE_BATCH, orphanSweepMs = TEAM_ARCHIVE_ORPHAN_SWEEP_MS,
+}) {
+  if (!dir || typeof log !== 'function' || typeof save !== 'function') throw new Error('team_archiver_dependencies_required')
+  let failing = false
+  let orphanSweepAt = -Infinity
+  return {
+    sweep(state, now = Date.now()) {
+      let attempts = 0, archived = 0
+      for (const task of Object.values(state?.teamTasks || {})) {
+        if (attempts >= batch) break
+        if (held(task) || !taskTextArchivable(task, now)) continue
+        attempts++
+        try {
+          if (archiveTaskText(task, { dir, now })) archived++
+          failing = false
+        } catch (error) {
+          if (!failing) log('team task text archive deferred', task.id, String(error?.code || error?.message || error))
+          failing = true
+          break
+        }
+      }
+      if (archived) save()
+      if (now - orphanSweepAt >= orphanSweepMs) {
+        orphanSweepAt = now
+        try { sweepOrphanTaskArchives(state, { dir }) }
+        catch (error) { log('team task archive sweep failed', String(error?.code || error?.message || error)) }
+      }
+      return archived
+    },
+  }
 }
