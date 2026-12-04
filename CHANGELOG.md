@@ -21,6 +21,12 @@ Notable changes to this project. Format based on
 
 ### Security
 
+- `ws` is updated to 8.23.1 and `cross-spawn` to 7.1.2, the patched versions
+  for new advisories: GHSA-37g9-w4hg-h9qr (`ws` memory exhaustion through
+  unbounded automatic pong responses) and GHSA-ghv9-86vm-4v8m and
+  GHSA-m6qr-m48x-3xhh (`cross-spawn` command and argument injection, Windows
+  only). Only the lockfile changes, so an existing install gets them from
+  `npm ci --omit=dev`.
 - Session channels no longer name accounts; account details go to the control
   channel. A session channel can include collaborators and outside guests, but
   SAB's notices there named emails, subscription aliases and groups.
