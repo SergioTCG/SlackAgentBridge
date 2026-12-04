@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  failEndedTaskMessage,
   knownUndeliveredTeamMessage,
   recoverInterruptedTeamMessage,
   teamReportLifecycleNotice,
@@ -41,6 +42,46 @@ test('restart recovery makes an interrupted provider write durably uncertain exa
     deliveryError: 'Provider delivery outcome became uncertain during daemon restart; SAB did not replay this task message.',
   })
   assert.equal(recoverInterruptedTeamMessage(message), false)
+})
+
+test('an ended task fails each queued coordinator message once, then leaves it unchanged', () => {
+  const ended = 'The task ended before this coordinator message could be delivered.'
+  const queued = { id: 'message_a', deliveryStatus: 'pending', deliveryError: null }
+  assert.equal(failEndedTaskMessage(queued), true)
+  assert.deepEqual(queued, { id: 'message_a', deliveryStatus: 'failed', deliveryError: ended })
+  assert.equal(failEndedTaskMessage(queued), false, 'a failed message is final, so a later sweep has nothing to save')
+  assert.deepEqual(queued, { id: 'message_a', deliveryStatus: 'failed', deliveryError: ended })
+
+  const authorityLost = { id: 'message_b', deliveryStatus: 'failed', deliveryError: 'The exact active worker session is no longer authoritative.' }
+  assert.equal(failEndedTaskMessage(authorityLost), false)
+  assert.equal(authorityLost.deliveryError, 'The exact active worker session is no longer authoritative.', 'an earlier reason is kept')
+
+  const unexplained = { id: 'message_c', deliveryStatus: 'failed' }
+  assert.equal(failEndedTaskMessage(unexplained), true, 'a failure without its reason is completed once')
+  assert.equal(unexplained.deliveryError, ended)
+  assert.equal(failEndedTaskMessage(unexplained), false)
+
+  const delivered = { id: 'message_d', deliveryStatus: 'delivered', providerDeliveryStatus: 'delivered' }
+  assert.equal(failEndedTaskMessage(delivered), false)
+  assert.deepEqual(delivered, { id: 'message_d', deliveryStatus: 'delivered', providerDeliveryStatus: 'delivered' })
+  assert.equal(failEndedTaskMessage(null), false)
+})
+
+test('repeated sweeps over a cancelled task with many queued messages save only on the first', () => {
+  // 2026-12-04: a cancelled task left 111 queued messages; every three-second
+  // sweep then rewrote the 38.8 MB state file once per message.
+  const messages = Array.from({ length: 111 }, (_, index) => ({
+    id: `message_${index}`,
+    deliveryStatus: index < 100 ? 'pending' : 'failed',
+    deliveryError: index < 100 ? null : 'The exact active worker session is no longer authoritative.',
+  }))
+  let saves = 0
+  const sweep = () => { for (const message of messages) if (failEndedTaskMessage(message)) saves++ }
+  sweep()
+  assert.equal(saves, 100)
+  for (let round = 0; round < 5; round++) sweep()
+  assert.equal(saves, 100)
+  assert.ok(messages.every(message => message.deliveryStatus === 'failed' && message.deliveryError))
 })
 
 test('coordinator messages remain ordered behind every unsettled predecessor', () => {

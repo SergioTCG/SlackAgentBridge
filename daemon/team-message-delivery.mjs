@@ -25,6 +25,18 @@ export function recoverInterruptedTeamMessage(message) {
   return true
 }
 
+// A task that is no longer worker-bound can never deliver its queued
+// coordinator messages, so each one fails once. A message that already failed
+// with its reason recorded is final: marking it again would rewrite the whole
+// state file on every reconciliation sweep, once for each such message.
+export function failEndedTaskMessage(message) {
+  if (!message || message.deliveryStatus === 'delivered') return false
+  if (message.deliveryStatus === 'failed' && message.deliveryError) return false
+  message.deliveryStatus = 'failed'
+  message.deliveryError ||= 'The task ended before this coordinator message could be delivered.'
+  return true
+}
+
 export function undeliveredTeamMessagePredecessor(task, message) {
   const messages = Array.isArray(task?.messages) ? task.messages : []
   const index = messages.findIndex(item => item === message ||

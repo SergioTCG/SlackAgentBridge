@@ -102,7 +102,7 @@ import { accountCredentialReference, claudeNativeConfigFile, claudeProfileHome, 
 import { assertTaskMaintenance, taskMaintenancePending, taskMaintenanceClaimAllowed, proveIdleTaskProcessTree } from './account-task-maintenance.mjs'
 import { handleTeamHttp } from './team-http.mjs'
 import {
-  knownUndeliveredTeamMessage, recoverInterruptedTeamMessage, teamMessageFailureDisposition,
+  failEndedTaskMessage, knownUndeliveredTeamMessage, recoverInterruptedTeamMessage, teamMessageFailureDisposition,
   teamReportLifecycleNotice, undeliveredTeamMessagePredecessor,
 } from './team-message-delivery.mjs'
 import {
@@ -5826,9 +5826,8 @@ async function reconcileTeamTasks() {
         // reconciliation sweep.
         if (message.providerDeliveryStatus === 'uncertain') continue
         if (!isWorkerBoundTeamTask(task)) {
-          message.deliveryStatus = 'failed'
-          message.deliveryError ||= 'The task ended before this coordinator message could be delivered.'
-          saveStateNow(state)
+          // Saved only when the message first fails: this runs every sweep.
+          if (failEndedTaskMessage(message)) saveStateNow(state)
           continue
         }
         if (task.status === 'awaiting_release' || isStandingTeamTask(task)) {
