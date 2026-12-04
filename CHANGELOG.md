@@ -6,6 +6,8 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+## [2.6.0] — 2026-12-04
+
 ### Changed
 
 - Saving state that has not changed no longer rewrites `state.json`. Many
@@ -58,6 +60,13 @@ Notable changes to this project. Format based on
 
 ### Security
 
+- `hono` is updated to 4.13.23 and `@hono/node-server` to 2.1.11, the patched
+  versions for seven advisories published on 2026-11-12, among them
+  GHSA-4m76-xfj5-7975 (`hono`'s `mount()` can skip scoped middleware) and
+  GHSA-jpvv-r467-5p4w (`@hono/node-server` reads a backslash in a request path
+  as a separator). Both come with `@modelcontextprotocol/sdk` for its HTTP
+  transport, which SAB never loads: its channel server uses stdio. Only the
+  lockfile changes.
 - `ws` is updated to 8.23.1 and `cross-spawn` to 7.1.2, the patched versions
   for new advisories: GHSA-37g9-w4hg-h9qr (`ws` memory exhaustion through
   unbounded automatic pong responses) and GHSA-ghv9-86vm-4v8m and
@@ -112,6 +121,8 @@ Notable changes to this project. Format based on
     alone is not counted.
   - If the owner turns on file relay for such a worker, the task's files are
     still uploaded to its channel.
+
+[2.6.0]: https://github.com/SergioTCG/SlackAgentBridge/releases/tag/v2.6.0
 
 ## [2.5.2] — 2026-11-04
 

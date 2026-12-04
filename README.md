@@ -167,6 +167,15 @@ run from the checkout already named by the live LaunchAgent; invoking it from
 an isolated development worktree fails before changing hooks, configuration,
 Git state, or the public `sab` link.
 
+Existing 2.5 installations should read [Migrating to
+2.6](docs/migrating-to-2.6.md). Version 2.6 moves an ended team task's texts
+out of `state.json` into a private archive, which about halved the state file
+on one install, and logs a blocked daemon. Session channels no longer name
+accounts, and a worker channel with collaborators no longer shows the
+coordinator's instructions. It also fixes a Claude start that could miss its
+Slack channel and a stall after a task ended with queued messages. No state is
+bulk-migrated; keep the new `team-archive/` folder with `state.json`.
+
 Existing 2.5.1 installations should read [the 2.5.2
 section](docs/migrating-to-2.5.md#252) of the 2.5 guide. Version 2.5.2 is a fix
 release. Automatic account moves no longer wait for an earlier hand-made move
