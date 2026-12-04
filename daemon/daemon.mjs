@@ -138,7 +138,8 @@ import {
   consumeCoordinatorDispatch, coordinatorPromptContext,
   coordinatorTaskMessagePrompt, createTeam, createTeamTask, delegatedTaskPrompt, failTeamTask, markTeamTaskRunning,
   normalizeTeamAlias,
-  isActiveTeamTask, isTerminalTeamTask, isWorkerBoundTeamTask, publicTeamMessage, publicTeamReply, publicTeamTask,
+  isActiveTeamTask, isTerminalTeamTask, isWorkerBoundTeamTask,
+  publicTeamMessage as publicTeamMessageView, publicTeamReply as publicTeamReplyView, publicTeamTask as publicTeamTaskView,
   reconcileTeamSessionBindings,
   deferCoordinatorTaskMessageDelivery, releaseTeamTask, removeTeamWorker, replaceQueuedTeamTask, reportTeamTaskTurn,
   requestTeamTaskCompletion,
@@ -191,6 +192,22 @@ import {
   terminateAutomationTmux,
   validateAutomationStopTarget,
 } from './automation-stop.mjs'
+import {
+  createTeamTextArchiver, removeTaskArchive, teamArchiveDir, withArchivedEntryText, withArchivedText,
+} from './team-archive.mjs'
+
+// Ended tasks' texts live in one file per task (team-archive.mjs). Every view
+// puts them back, so callers see the same task either way.
+const TEAM_ARCHIVE_DIR = teamArchiveDir(CONFIG_DIR)
+const teamTextArchiver = createTeamTextArchiver({
+  dir: TEAM_ARCHIVE_DIR, log, save: () => saveState(state), held: task => taskMaintenancePending(state, task),
+})
+const publicTeamTask = (task, callerChannel) =>
+  publicTeamTaskView(withArchivedText(task, { dir: TEAM_ARCHIVE_DIR }), callerChannel)
+const publicTeamReply = (task, reply, callerChannel) =>
+  publicTeamReplyView(task, withArchivedEntryText(task, 'replies', reply, { dir: TEAM_ARCHIVE_DIR }), callerChannel)
+const publicTeamMessage = (message, task = null) =>
+  publicTeamMessageView(task ? withArchivedEntryText(task, 'messages', message, { dir: TEAM_ARCHIVE_DIR }) : message)
 
 loadEnv()
 let USER = process.env.SLACK_USER_ID // unset on fresh installs until /sab-claim
@@ -5066,6 +5083,8 @@ function removeTeamFiles(id) {
 function removeTeamTaskFiles(task) {
   try { deleteTeamTaskFiles(CONFIG_DIR, task) }
   catch (error) { log('team task file cleanup failed', task?.id, String(error?.message || error)) }
+  try { removeTaskArchive(task?.id, { dir: TEAM_ARCHIVE_DIR }) }
+  catch (error) { log('team task archive cleanup failed', task?.id, String(error?.message || error)) }
 }
 
 function stageTeamFiles(session, requestedPaths, id) {
@@ -5364,6 +5383,13 @@ async function performCoordinatorTaskMessageDelivery(task, message) {
   if (recoverInterruptedTeamMessage(message)) {
     saveStateNow(state)
     throw new TeamError('task_message_uncertain', message.deliveryError, 409)
+  }
+  // An idempotent retry can reach here after its task ended. The message can
+  // never be delivered then, and its text may already be archived, so it fails
+  // as the reconciler fails it, before any card is posted.
+  if (!isWorkerBoundTeamTask(task)) {
+    if (failEndedTaskMessage(message)) saveStateNow(state)
+    throw new TeamError('task_not_active', message.deliveryError || 'Only an active task accepts coordinator messages.', 409)
   }
   const target = state.sessions?.[task.targetSessionId]
   const expected = target ? Object.freeze({
@@ -5939,6 +5965,8 @@ async function reconcileTeamTasks() {
         }
       }
     }
+    // Settled ended tasks' texts leave state.json, a bounded batch per sweep.
+    teamTextArchiver.sweep(state, now)
   } finally { teamReconcileRunning = false }
 }
 
@@ -6794,7 +6822,7 @@ const teamService = {
       log('queued coordinator task message for later ordered delivery', task.id, result.message.id, error.code)
     }
     return {
-      message: publicTeamMessage(result.message),
+      message: publicTeamMessage(result.message, task),
       task: publicTeamTask(task, session.channel), created: result.created,
       mutation: acceptedTeamMutation(session, task, request.requestId),
     }
@@ -9030,7 +9058,9 @@ const automationTeamBootstrap = createAutomationTeamBootstrap({
   resolveCaller: caller => resolveTeamCaller(caller),
   requireDispatch: (session, team) => requireCoordinatorDispatch(session, team),
   switching: session => Boolean(activeTransition(session.channel) || switchingSids.has(session.id)),
-  removeTaskFiles: task => removeTeamTaskFiles(task),
+  // A bootstrap prunes tasks inside the automation's journal update, and that
+  // update is saved synchronously after it: their files go only after the save.
+  removeTaskFiles: task => setImmediate(() => removeTeamTaskFiles(task)),
   ready: () => setImmediate(() => reconcileTeamTasks().catch(error => log('team bootstrap dispatch failed', String(error)))),
   joined: async record => {
     const team = state.teams?.[record.team.teamId]

@@ -17,9 +17,27 @@ Notable changes to this project. Format based on
   loop was blocked for a second or more, with how many state saves ran and how
   long they took. A blocked daemon used to show only as slash commands failing
   with "the app did not respond" and Slack reconnects.
+- An ended team task's texts no longer stay in `state.json` until the task
+  expires. An hour after a task ends with every delivery settled, its worker
+  replies, coordinator messages and turn reports move to one private file per
+  task under `~/.config/ccs/team-archive/`. Task views, `sab team` responses
+  and retries read them from there and show the same task as before. The
+  bridge rewrites the whole state file on every save, and these texts were
+  half of it: on one install, 37.2 MB became 19.0 MB. Request IDs, delivery
+  states and Slack timestamps stay in the state file, so retries and recovery
+  work as before. Each archive file is synced to disk before its texts leave
+  the state file. Tasks that ended before the update move on the first
+  reconciliation sweeps after it, 10 every three seconds. A daemon rolled back
+  to an earlier version shows no text for archived entries; upgrading again
+  shows them again, as long as `team-archive/` is kept.
 
 ### Fixed
 
+- Retrying `sab team message` for a message that was not delivered before
+  its task ended no longer posts that message's Slack cards before failing.
+  It now fails at once with `task_not_active` and the reason the message
+  failed, and the message is marked failed as the reconciler marks it. A
+  retry of a delivered message still succeeds.
 - A starting Claude session no longer reads its MCP config empty and starts
   without the slack-bridge server. Every launch rewrote the shared
   `mcp.json` in place, and a Claude starting during another launch's rewrite

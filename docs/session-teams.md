@@ -487,6 +487,17 @@ seven days after creation. Standing tasks expire 30 days after their last
 authenticated activity. Overflow, expiry, revocation, and identity disagreement
 fail visibly.
 
+An ended task stays in `state.json` until it expires, but its texts do not. An
+hour after a task ends with every delivery settled, SAB moves its worker
+replies, coordinator messages and turn reports to
+`~/.config/ccs/team-archive/<task id>.json` (mode `0600`, folder `0700`). Task
+views, `sab team` responses and idempotent retries read them from there, so they
+show the same task as before. Request IDs, payload hashes, delivery states and
+Slack timestamps stay in `state.json`. The file is removed with its task. If it
+is missing, a view shows a marker in place of each archived text. Active tasks
+keep their texts. An earlier SAB version shows no text for archived entries;
+upgrading again shows them again, as long as `team-archive/` is kept.
+
 ## Delivery and recovery
 
 SAB journals a unique task and request identity atomically before any Slack or

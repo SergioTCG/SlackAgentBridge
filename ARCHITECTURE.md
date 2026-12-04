@@ -276,7 +276,11 @@ target channel/session/provider/node identities, dispatch phase, Slack audit
 timestamps, the bounded original instruction, replies, coordinator messages,
 stable result/error/warning, lifecycle versions, and expiry. The mutable delivery
 envelope is removed after provider acceptance, while the instruction remains for
-bounded inbox observability. Team membership survives provider switching
+bounded inbox observability. An hour after a task ends with every delivery
+settled, the texts of its replies, coordinator messages and turn reports move to
+`team-archive/<taskId>.json`, synced to disk before they leave the journal. The
+entries keep every other field, and every task view reads the texts back
+(`daemon/team-archive.mjs`). Team membership survives provider switching
 because every send/reply revalidates the channel's current active leg.
 
 A missing `session.nodeId` and missing `state.channelNodes[channelId]` resolve to
