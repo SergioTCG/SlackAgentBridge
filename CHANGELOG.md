@@ -18,6 +18,13 @@ Notable changes to this project. Format based on
   and otherwise replaces it with a rename, so a reader always gets a whole
   file. A failed write no longer damages the shared file or leaves a temporary
   file behind.
+- The bridge no longer stalls after a team task ends with coordinator messages
+  still queued. Every three-second reconciliation sweep marked each such
+  message failed again and rewrote the whole state file once per message.
+  After a cancelled task left 111 queued messages, the daemon spent all its
+  time rewriting a 38.8 MB file: its Slack connection kept dropping, and slash
+  commands such as `/sab-terminal` failed with "the app did not respond". A
+  message now fails once, and later sweeps leave it, and the file, alone.
 
 ### Security
 

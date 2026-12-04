@@ -762,3 +762,11 @@ test('worker channels with collaborators skip only the worker-side task and mess
   assert.match(audit, /record\?\.channelId === channel && Array\.isArray\(record\.collaborators\)/,
     'and those an automation for the channel will invite')
 })
+
+test('reconciliation saves an ended task\'s coordinator message only when it first fails', () => {
+  const reconcile = daemon.slice(daemon.indexOf('async function reconcileTeamTasks('), daemon.indexOf('function startTeamReconciler('))
+  assert.match(reconcile,
+    /if \(!isWorkerBoundTeamTask\(task\)\) \{\s*(?:\/\/[^\n]*\n\s*)*if \(failEndedTaskMessage\(message\)\) saveStateNow\(state\)\s*continue\s*\}/)
+  assert.doesNotMatch(reconcile, /message\.deliveryStatus = 'failed'/,
+    'the sweep no longer marks a message itself, so it cannot save an unchanged one')
+})
