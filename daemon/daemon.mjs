@@ -39,6 +39,7 @@ import {
 } from './codex-commentary.mjs'
 import { handleCodexFinalHttp } from './codex-final-http.mjs'
 import { handleCodexBootstrapHttp } from './codex-bootstrap-http.mjs'
+import { createCodexSpawnBootstrap } from './codex-spawn-bootstrap.mjs'
 import {
   codexTerminalFailure, codexTerminalFailureDecision, codexUsageLimitSurface, recordCodexPromptTurnStart,
   recordCodexTransportTurnStart, resetCodexPollerEvidence,
@@ -541,6 +542,10 @@ process.on('uncaughtException', e => log('uncaughtException:', e?.stack || Strin
 const streams = new Map()
 const piControlWaiters = new Map() // request id → bounded settings/status command resolver
 const pendingSpawnChannels = new Map() // tmux → Slack channel that requested a not-yet-registered Pi spawn
+const codexSpawnBootstrap = createCodexSpawnBootstrap({
+  state,
+  startupComplete: session => completedSessionStartTmux.get(session.id) === session.tmux,
+})
 
 // sid → texts injected from Slack, awaiting their UserPromptSubmit echo (dedup)
 const injectedText = createInjectedTextCache()
@@ -7006,14 +7011,30 @@ async function spawnNew(channel, dir, extraFlags, provider = 'claude') {
     email: launch?.email || null, inControl: channel === state.control })
   await post(channel, spawning.channel)
   await postOwnerNotice(spawning.owner)
-  await executionNodes.spawn(LOCAL_NODE_ID, {
+  if (provider === 'codex') {
+    codexSpawnBootstrap.register(tmuxName, { cwd, flags, channel })
+    const timer = setTimeout(() => {
+      const registered = codexSpawnBootstrap.registered(tmuxName)
+      const pending = codexSpawnBootstrap.forget(tmuxName)
+      if (!pending || registered) return
+      log('Codex Slack launch did not register', tmuxName, cwd)
+      void post(channel, '⚠️ Codex started but did not register a Slack session within 60 seconds. Check local startup/trust prompts before retrying `/sab-new codex`.').catch(error => log('Codex startup notice failed', String(error)))
+    }, 60_000)
+    timer.unref?.()
+  }
+  try { await executionNodes.spawn(LOCAL_NODE_ID, {
     cwd, args: flags, title: `sab ${path.basename(cwd)}`, tmuxName,
     autoConsent: provider === 'claude', account: account || launch?.account || null, accountKind: launch?.accountKind || null, provider,
     accountPool: accountPools.enforcing,
-  })
+  }) } catch (error) {
+    codexSpawnBootstrap.forget(tmuxName)
+    pendingSpawnChannels.delete(tmuxName)
+    throw error
+  }
   let up = false
   for (let i = 0; i < 24 && !up; i++) { await sleep(500); up = await executionNodes.tmuxAlive(LOCAL_NODE_ID, tmuxName) }
   if (!up) {
+    codexSpawnBootstrap.forget(tmuxName)
     pendingSpawnChannels.delete(tmuxName)
     await post(channel, `⚠️ *The provider process did not initialize.* Inspect the local daemon log and retry \`${slackCommand(provider, 'new')}\`.`)
   }
@@ -9146,7 +9167,7 @@ http.createServer(async (req, res) => {
   if (await handleTerminalHttp(req, res, url, terminalControl)) return
   if (await handleAccountPoolHttp(req, res, url, accountPools, state)) return
   if (await handleCodexBootstrapHttp(req, res, url, {
-    lifecycle: automationLifecycle, resolveAgentPid, codexAppServerProcessPid,
+    lifecycle: automationLifecycle, spawns: codexSpawnBootstrap, resolveAgentPid, codexAppServerProcessPid,
     validProviderRootClaim, acceptHook: onHook, execFile, log,
   })) return
   if (await handleCodexFinalHttp(req, res, url, {

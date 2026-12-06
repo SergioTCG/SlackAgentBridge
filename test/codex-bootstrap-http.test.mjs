@@ -9,6 +9,36 @@ const bootstrap = {
   model: 'gpt-5.6-sol', effort: 'xhigh',
 }
 
+test('ordinary Slack Codex spawn registers without waiting for a SessionStart hook', async () => {
+  const hooks = []
+  await withServer({
+    lifecycle: { acceptCodexBootstrap: async () => 'ignore' },
+    spawns: {
+      async acceptCodexBootstrap(identity, tmux, accept) {
+        assert.deepEqual(identity, bootstrap)
+        assert.equal(tmux, 'sab-new-one')
+        await accept({ flags: ['--sandbox=read-only'], source: 'slack-app-server' })
+        return 'accepted'
+      },
+    },
+    resolveAgentPid: async value => Number(value),
+    codexAppServerProcessPid: async value => value,
+    validProviderRootClaim: async (pid, tmux) => pid === 42 && tmux === 'sab-new-one',
+    acceptHook: async (...args) => hooks.push(args),
+  }, async base => {
+    const response = await fetch(`${base}/codex/bootstrap?ppid=42&tmux=sab-new-one`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-ccs-provider': 'codex' },
+      body: JSON.stringify(bootstrap),
+    })
+    assert.equal(response.status, 202)
+  })
+  assert.equal(hooks.length, 1)
+  assert.equal(hooks[0][0].source, 'slack-app-server')
+  assert.equal(hooks[0][0].cwd, bootstrap.cwd)
+  assert.equal(hooks[0][3], '--sandbox=read-only')
+})
+
 async function withServer(dependencies, run) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
