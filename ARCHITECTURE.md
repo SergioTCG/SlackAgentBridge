@@ -72,7 +72,8 @@ them.
 - `scripts/codex-event-proxy.mjs` transparently forwards the loopback App Server
   WebSocket to the Codex TUI while extracting completed semantic commentary,
   a completed-turn final fallback, and the root `thread/started` identity used
-  only to bootstrap an exact pending automation. Accepted stable events are
+  only to bootstrap an exact pending automation or a current Slack-requested
+  Codex launch. Accepted stable events are
   serialized in App Server source order before entering the daemon, preventing
   a delayed earlier delivery from being overtaken and rejected as stale. Codex
   hooks remain authoritative for native identity and permissions; Stop and the
@@ -952,6 +953,17 @@ tmux, and provider-root ancestry, then feeds it through the ordinary
 SessionStart/channel/invitation/prompt correlation path. Concurrent native-hook
 and App Server events deduplicate there. Unrelated sessions, stopped records,
 cwd mismatches, replacement identities, and child threads cannot adopt it.
+
+Ordinary `/sab-new codex` launches use the same typed identity and fenced hook
+path. `codex-spawn-bootstrap.mjs` records the exact tmux, requested directory,
+and flags before spawning. A per-tmux reservation serializes competing native
+thread identities; existing session/channel authority and process ancestry
+are rechecked before registration. Native hooks and App Server events share
+the normal channel/startup completion gates. These claims live only in the
+daemon that requested the launch and expire after 60 seconds. A timeout is
+reported in the originating Slack channel instead of leaving only a spawning
+notice. No initial prompt, provider inference, automation ownership, or extra
+channel is needed to initialize the session.
 
 A request with `channelName` or `team` creates its private Slack channel before
 launch, in the `preparing_channel` state. The record is journaled first, and the

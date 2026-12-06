@@ -327,6 +327,13 @@ terminal is never required. A Claude wake is successful only after its exact
 `SessionStart` claim; a provider that exits after briefly creating tmux is
 retried once and then reported visibly while the queued message remains safe.
 
+`/sab-new codex` creates a separate private channel; it does not replace the
+session in the channel where you ran the command. Codex releases that defer
+`SessionStart` are registered from their root App Server thread event, without
+an initial prompt. The exact pending launch must match its directory and tmux;
+if registration is still incomplete after 60 seconds, the originating channel
+receives an actionable startup notice.
+
 Archiving a session channel in Slack retires it. Once its sessions have
 stopped, SAB removes the channel's records and saved handoffs within the hour
 and reports this in the control channel; a team whose channels are all

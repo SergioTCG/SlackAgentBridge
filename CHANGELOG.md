@@ -6,6 +6,14 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Fixed
+
+- `/sab-new codex` now creates its private session channel when Codex defers
+  its `SessionStart` hook. The root App Server event is accepted only for the
+  exact Slack-requested process, directory and terminal, through the normal
+  channel deduplication path. Conflicting, expired and unrelated identities
+  cannot register. Startup that remains incomplete is reported after 60 seconds.
+
 ## [2.6.0] — 2026-12-04
 
 ### Changed
