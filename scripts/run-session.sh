@@ -90,6 +90,13 @@ run_claude() {
       CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
     unset acct_tok
   fi
+  # An account move resumes the conversation on a login other than the one that
+  # started it. Claude Code 2.1.339 and later stops such a resume at a "This
+  # session belongs to another account" chooser whose default exits, so a
+  # detached session waits there for a key. Its copy option continues under a
+  # new session ID that SAB does not follow. Continue in place instead, unless
+  # the operator has set the variable.
+  export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG="${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG:-1}"
   mkdir -p "$CONFIG_DIR"
   # Every launch shares this file, and other launches may be reading it right
   # now, so it is never truncated in place. The content goes to a private file
