@@ -6,6 +6,22 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Fixed
+
+- An account move no longer strands a Claude session at Claude Code's "This
+  session belongs to another account" chooser. Since Claude Code 2.1.339, a
+  conversation resumed on a login other than the one that started it waits
+  there for a key, and the default choice exits. Every account move resumes on
+  another login, so a moved session sat at the chooser. The automatic
+  usage-limit move then found the replacement never ready and halted further
+  moves until the channel was reconciled. The chooser's copy option continues
+  under a new session ID, which SAB does not follow.
+  - SAB now starts Claude with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, so the
+    conversation continues in place under the same session ID. An operator who
+    sets the variable keeps their own value.
+  - A session already waiting at the chooser stays there, because SAB sends
+    that screen no key. Its next launch continues in place.
+
 ## [2.6.0] — 2026-12-04
 
 ### Changed

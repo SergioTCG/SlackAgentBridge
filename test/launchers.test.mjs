@@ -73,6 +73,32 @@ test('Claude runner loads its private channel server as a development channel', 
   } finally { fs.rmSync(temp, { recursive: true, force: true }) }
 })
 
+// Claude Code 2.1.339 stops a conversation resumed on another login at a
+// chooser whose default exits. An account move must continue in place.
+test('Claude runner resumes a conversation on another login without the account chooser', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-claude-account-dialog-'))
+  try {
+    const log = path.join(temp, 'claude-env')
+    fs.writeFileSync(path.join(temp, 'claude'),
+      '#!/bin/bash\nprintf "%s\\n" "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}" > "$CLAUDE_TEST_LOG"\n', { mode: 0o755 })
+    const launch = (extra = {}) => {
+      const env = {}
+      for (const [key, value] of Object.entries(process.env)) {
+        // An enclosing SAB or Claude session must not steer the launch under test.
+        if (!/^(CCS_|CLAUDE)/.test(key) && key !== 'TMUX') env[key] = value
+      }
+      Object.assign(env, { PATH: `${temp}:${process.env.PATH}`, CCS_CONFIG_DIR: temp, CCS_NO_TMUX: '1', CLAUDE_TEST_LOG: log, ...extra })
+      const run = spawnSync(sab, ['__run', 'claude', '--resume', 'session-id'], { encoding: 'utf8', env })
+      assert.equal(run.status, 0, run.stderr)
+      return fs.readFileSync(log, 'utf8').trim()
+    }
+    assert.equal(launch(), '1')
+    assert.equal(launch({ CCS_POOL_ACCOUNT: '1' }), '1')
+    // An operator who sets the variable keeps the chooser.
+    assert.equal(launch({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '0' }), '0')
+  } finally { fs.rmSync(temp, { recursive: true, force: true }) }
+})
+
 test('Claude trust helper selects the affirmative row instead of confirming the default exit', () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-claude-trust-'))
   try {
