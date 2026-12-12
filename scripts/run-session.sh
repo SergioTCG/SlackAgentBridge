@@ -97,6 +97,12 @@ run_claude() {
   # new session ID that SAB does not follow. Continue in place instead, unless
   # the operator has set the variable.
   export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG="${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG:-1}"
+  # Claude Code prepares a summary of a large conversation in the background.
+  # When such a conversation is resumed after a long idle time, it asks whether
+  # to resume from that summary or in full, and a detached session waits there
+  # for a key. Put the size that triggers the question out of reach, so the
+  # whole conversation resumes, unless the operator has set the variable.
+  export CLAUDE_CODE_RESUME_TOKEN_THRESHOLD="${CLAUDE_CODE_RESUME_TOKEN_THRESHOLD:-1000000000}"
   mkdir -p "$CONFIG_DIR"
   # Every launch shares this file, and other launches may be reading it right
   # now, so it is never truncated in place. The content goes to a private file
