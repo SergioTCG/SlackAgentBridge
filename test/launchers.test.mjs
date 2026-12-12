@@ -73,14 +73,16 @@ test('Claude runner loads its private channel server as a development channel', 
   } finally { fs.rmSync(temp, { recursive: true, force: true }) }
 })
 
-// Claude Code 2.1.339 stops a conversation resumed on another login at a
-// chooser whose default exits. An account move must continue in place.
-test('Claude runner resumes a conversation on another login without the account chooser', () => {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-claude-account-dialog-'))
+// Claude Code stops a resumed conversation at a question in two cases: when it
+// continues on another login (2.1.339), and when it is large, has been idle for
+// a while and has a prepared summary. Nobody is at a detached session's terminal
+// to answer, so the runner turns both questions off.
+test('Claude runner resumes a conversation without a question to answer', () => {
+  const quiet = { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1', CLAUDE_CODE_RESUME_TOKEN_THRESHOLD: '1000000000' }
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-claude-resume-questions-'))
   try {
     const log = path.join(temp, 'claude-env')
-    fs.writeFileSync(path.join(temp, 'claude'),
-      '#!/bin/bash\nprintf "%s\\n" "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}" > "$CLAUDE_TEST_LOG"\n', { mode: 0o755 })
+    fs.writeFileSync(path.join(temp, 'claude'), `#!/bin/bash\nprintf "%s\\n" ${Object.keys(quiet).map(name => `"${name}=\${${name}-unset}"`).join(' ')} > "$CLAUDE_TEST_LOG"\n`, { mode: 0o755 })
     const launch = (extra = {}) => {
       const env = {}
       for (const [key, value] of Object.entries(process.env)) {
@@ -90,12 +92,12 @@ test('Claude runner resumes a conversation on another login without the account 
       Object.assign(env, { PATH: `${temp}:${process.env.PATH}`, CCS_CONFIG_DIR: temp, CCS_NO_TMUX: '1', CLAUDE_TEST_LOG: log, ...extra })
       const run = spawnSync(sab, ['__run', 'claude', '--resume', 'session-id'], { encoding: 'utf8', env })
       assert.equal(run.status, 0, run.stderr)
-      return fs.readFileSync(log, 'utf8').trim()
+      return Object.fromEntries(fs.readFileSync(log, 'utf8').trim().split('\n').map(line => line.split('=')))
     }
-    assert.equal(launch(), '1')
-    assert.equal(launch({ CCS_POOL_ACCOUNT: '1' }), '1')
-    // An operator who sets the variable keeps the chooser.
-    assert.equal(launch({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '0' }), '0')
+    assert.deepEqual(launch(), quiet)
+    assert.deepEqual(launch({ CCS_POOL_ACCOUNT: '1' }), quiet)
+    // An operator who sets a variable keeps that question.
+    for (const name of Object.keys(quiet)) assert.deepEqual(launch({ [name]: '0' }), { ...quiet, [name]: '0' })
   } finally { fs.rmSync(temp, { recursive: true, force: true }) }
 })
 

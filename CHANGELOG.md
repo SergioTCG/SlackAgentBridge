@@ -21,6 +21,17 @@ Notable changes to this project. Format based on
     sets the variable keeps their own value.
   - A session already waiting at the chooser stays there, because SAB sends
     that screen no key. Its next launch continues in place.
+- Resuming a large, idle Claude conversation no longer waits at "Resume from
+  summary". Claude Code prepares a summary of a large conversation in the
+  background. Once the conversation has been idle for a while, its next resume
+  asks whether to use that summary or resume in full. A session started from
+  Slack, or moved by the account pool, waited there for a key. An automatic
+  usage-limit move then halted further moves, as above.
+  - SAB now starts Claude with `CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=1000000000`,
+    so the whole conversation resumes without the question. An operator who
+    sets the variable keeps their own value.
+  - A session already waiting at the question needs that one answer. Its next
+    launch resumes without asking.
 
 ## [2.6.0] — 2026-12-04
 
