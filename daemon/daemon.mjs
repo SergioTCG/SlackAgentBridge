@@ -72,6 +72,7 @@ import {
 import {
   claudeAssistantTextSinceOffset, notePeerMessageRecords, staleTeamTurnTranscriptPrefixBytes, teamTurnAssistantTranscript,
 } from './claude-transcript.mjs'
+import { createPermissionWatch } from './claude-permission.mjs'
 import {
   nextStructuredQuestion, questionBlocks, questionFormFromPane, questionFormMatches, questionFormsFromHook,
 } from './claude-question.mjs'
@@ -2992,6 +2993,25 @@ async function processHook(body, ppid, tmux, flags, account, requestedProvider =
 // ---- permission relay -------------------------------------------------------
 const codexPermissionWaiters = new Map() // short request id → held hook response
 const piPermissionWaiters = new Map() // short request id → held extension response
+function closePermissionCard(request, reason) {
+  web.chat.update({
+    channel: request.channel, ts: request.ts,
+    text: `⌛ Permission request closed (${reason})`,
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `⌛ *Permission request closed* — ${reason}` } }],
+  }).catch(() => {})
+}
+// A Claude question that ends in the terminal: see claude-permission.mjs.
+const permissionWatch = createPermissionWatch({
+  perms: () => state.perms,
+  close(rid, request) {
+    delete state.perms[rid]
+    saveState(state)
+    log('permission ended in the terminal', rid, request.tool, '→ session pid', request.pid)
+    closePermissionCard(request, 'answered or cancelled in the terminal')
+  },
+})
+setInterval(() => permissionWatch.sweep().catch(error =>
+  log('permission sweep failed', String(error?.message || error))), 3000).unref?.()
 function clearPermissionsForPid(pid, reason = 'session ended') {
   if (!pid) return 0
   let cleared = 0
@@ -3007,11 +3027,7 @@ function clearPermissionsForPid(pid, reason = 'session ended') {
         ? JSON.stringify(waiter.kind === 'trust' ? { trusted: 'no', remember: false } : { behavior: 'deny', reason })
         : '{}')
     }
-    web.chat.update({
-      channel: request.channel, ts: request.ts,
-      text: `⌛ Permission request closed (${reason})`,
-      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `⌛ *Permission request closed* — ${reason}` } }],
-    }).catch(() => {})
+    closePermissionCard(request, reason)
     cleared++
   }
   if (cleared) saveState(state)
@@ -9240,7 +9256,10 @@ http.createServer(async (req, res) => {
     for await (const c of req) body += c
     res.end('ok')
     try {
-      await onHook({ ...JSON.parse(body), sab_account_profile: req.headers['x-ccs-account-profile'] }, url.searchParams.get('ppid'), url.searchParams.get('tmux'),
+      const hook = JSON.parse(body)
+      // Before any await: the question this call may raise follows within milliseconds.
+      if ((req.headers['x-ccs-provider'] || 'claude') === 'claude') permissionWatch.noteCall(hook)
+      await onHook({ ...hook, sab_account_profile: req.headers['x-ccs-account-profile'] }, url.searchParams.get('ppid'), url.searchParams.get('tmux'),
         req.headers['x-ccs-flags'], req.headers['x-ccs-account'], req.headers['x-ccs-provider'] || 'claude')
     }
     catch (e) { log('hook error', String(e)) }
@@ -9297,8 +9316,9 @@ http.createServer(async (req, res) => {
       const pid = await resolveClaudePid(url.searchParams.get('ppid'))
       const session = sessionByPid(pid)
       if (!session?.channel) { log('perm-request: no channel for pid', pid); return }
+      const calls = permissionWatch.callsFor(session.id, p)
       const ts = await postPermissionPrompt(session.channel, p)
-      state.perms[p.request_id] = { pid, channel: session.channel, ts, tool: p.tool_name || 'tool' }
+      state.perms[p.request_id] = { pid, channel: session.channel, ts, tool: p.tool_name || 'tool', ...(calls.length ? { calls } : {}) }
       saveState(state)
       log('perm-request', p.request_id, p.tool_name, '→', session.id.slice(0, 8))
     } catch (e) { log('perm-request error', String(e)) }

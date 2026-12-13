@@ -49,6 +49,15 @@ Notable changes to this project. Format based on
     sets the variable keeps their own value.
   - A session already waiting at the question needs that one answer. Its next
     launch resumes without asking.
+- An approval card closes by itself when its question was answered or cancelled
+  in the terminal. Claude Code relays the question to Slack but does not report
+  that it ended, so the card stayed open and the session still counted as
+  waiting for a permission. Team tasks for it stayed queued, and its account
+  could not be switched, until someone pressed a button on the old card.
+  - SAB ties each card to its exact tool call, and closes the card once that
+    call has a result in Claude's transcript. A question that is still open
+    keeps its card, also while another screen covers it in the terminal.
+  - A card posted before this version still needs a button.
 
 ## [2.6.0] — 2026-12-04
 
