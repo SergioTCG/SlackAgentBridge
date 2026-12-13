@@ -7,7 +7,7 @@ import { captureTaskMaintenance, captureUsageLimitTaskMaintenance, assertTaskMai
 import { accountRegistryDigest, previewPoolAccountSelection, publicAccountRegistry } from './account-registry.mjs'
 import { choosePoolAccount, nextQuotaPollAt, quotaReadiness } from './account-quota.mjs'
 import { accountCredentialReference } from './account-profiles.mjs'
-import { handoverCompleteNotice, selectionSavedNotice } from './account-notices.mjs'
+import { handoverCompleteNotice, selectionSavedNotice, usageLimitPauseNotice } from './account-notices.mjs'
 
 const fail = code => { throw new Error(code) }
 // A refusal that names the safe-boundary rule it hit, so the owner reads why.
@@ -62,7 +62,7 @@ const plural = (n, one, many) => n === 1 ? one : many
 const waitingReasonText = reason => {
   const [kind, ...rest] = String(reason).split(':'), detail = rest.join(':')
   if (kind === 'blocked') return detail || 'work or input pending'
-  if (kind === 'rejected') return `a handover was rejected (${detail || 'see the channel'}), retrying later`
+  if (kind === 'rejected') return `a handover was rejected (${detail || 'see daemon.log'}), retrying later`
   if (kind === 'launch-check') {
     return detail === 'running' ? 'its launch check is running' : ['pending', 'stale'].includes(detail) ? 'its launch check has not run yet'
       : detail === 'manual-only' ? 'it is a legacy token login, which SAB never moves sessions to by itself'
@@ -107,6 +107,16 @@ const automaticRetryDelay = journal => journal.usageLimit
   ? Math.min(900000, 120000 * 2 ** Math.min(3, (journal.attempt || 1) - 1))
   : Math.min(4 * 3600000, 900000 * 2 ** Math.min(4, (journal.attempt || 1) - 1))
 const retryLabel = ms => ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${Math.round(ms / 3600000)} h`
+// An automatic move says nothing in its session's channel when it works, or
+// when it is only delayed and tried again. The channel hears of one that keeps
+// being rejected, of one that may not have resumed, and of a pause that lasts.
+const REJECTIONS_BEFORE_NOTICE = 3
+const PAUSE_NOTICE_AFTER_MS = 5 * 60000
+const PAUSE_NOTICE_INTERVAL_MS = 30 * 60000
+const moveRejectedNotice = (attempts, cause, retry) => `⚠️ SAB tried ${attempts} times to move this session to another account and could not${cause}. ` +
+  `Nothing was stopped. If the move is still needed, SAB tries again in ${retry}.`
+const MOVE_UNCERTAIN_NOTICE = '⚠️ SAB was moving this session to another account and could not confirm that it resumed. ' +
+  'It will not try again by itself: check /sab-status, then reconcile the move from /sab-account.'
 const renewalFailures = {
   timeout: "SAB's automatic renewal of its sign-in did not finish in time.",
   rejected: 'The provider refused to renew its saved sign-in.',
@@ -176,6 +186,7 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
   const enabled = mode !== 'off', enforcing = ['manual', 'auto'].includes(mode), flights = new Map(), switching = new Set()
   let tickRunning = false, serialRead = Promise.resolve(), persistenceFailed = false
   const deferred = new Map() // channel → last usage-limit refusal, logged once per change
+  const delayedMoves = new Map() // channel → last refusal of any other automatic move, logged once per change
   const noticesPosting = new Set() // accounts whose sign-in notice is still being posted
   // A session channel's notice names no account; the owner's copy does, and
   // the daemon posts it only to the control channel, or drops it without one.
@@ -596,6 +607,8 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
     const prior = poolState().switches[channelId]
     if (automatic && prior?.automatic && prior.phase === 'rejected' && prior.sessionId === session.id &&
         prior.targetAccountId === target.id) journal.attempt = (prior.attempt || 1) + 1
+    // A channel that heard this move was in trouble also hears that it worked.
+    const channelExpectsOutcome = !automatic || (journal.attempt || 1) > REJECTIONS_BEFORE_NOTICE || pauseAnnounced(session)
     switching.add(channelId)
     try {
       poolState().receipts[key] = journal
@@ -651,7 +664,7 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
       try { onSettled(session, { journal, source, target }) } catch { /* input recovery is separately fenced */ }
       const done = handoverCompleteNotice({ channelId, source, target, group: selected.group.name, usageLimit,
         taskId: taskMaintenance?.taskId || null, note, identityVerified: journal.identityVerified })
-      await notify(channelId, done.channel).catch(() => {})
+      if (channelExpectsOutcome) await notify(channelId, done.channel).catch(() => {})
       await tellOwner(done.owner)
       return { status: 'committed', accountId: target.id, requestId }
     } catch (error) {
@@ -662,10 +675,13 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
         : 'Verify this exact session with /sab-status before requesting another handover; the restart will not be replayed.'
       if (!persistenceFailed) save()
       const cause = rejectionCauses[journal.reason] ? `: ${rejectionCauses[journal.reason]}` : ''
-      const retry = automatic ? ` If it is still needed, SAB retries automatically in ${retryLabel(automaticRetryDelay(journal))}.` : ''
-      if (rejected && journal.usageLimit && journal.attempt > 1) log('usage-limit handover rejected again', channelId, journal.reason || error.message)
-      else await notify(channelId, rejected ? `Account handover was rejected before teardown${cause}. The existing provider was not stopped.${retry}`
-        : 'Account handover did not establish a verified resume. No automatic retry will occur; inspect /sab-status.').catch(() => {})
+      const attempt = journal.attempt || 1
+      const retried = automatic && rejected && !persistenceFailed // a failed save ends automatic moves until a restart
+      if (retried && attempt !== REJECTIONS_BEFORE_NOTICE) log('automatic handover rejected', channelId, journal.reason || error.message, `attempt ${attempt}`)
+      else await notify(channelId, retried ? moveRejectedNotice(attempt, cause, retryLabel(automaticRetryDelay(journal)))
+        : rejected ? `Account handover was rejected before teardown${cause}. The existing provider was not stopped.`
+          : automatic ? MOVE_UNCERTAIN_NOTICE
+            : 'Account handover did not establish a verified resume. No automatic retry will occur; inspect /sab-status.').catch(() => {})
       fail(rejected ? 'account_handover_rejected' : 'account_handover_uncertain')
     } finally { switching.delete(channelId) }
   }
@@ -717,14 +733,18 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
   const recover = async () => {
     if (!enabled || !state.accountPools) return
     let changed = false
+    const uncertain = []
     for (const journal of Object.values(poolState().receipts)) {
       if (!['prepared', 'restarting'].includes(journal.phase)) continue
       if (switching.has(journal.channelId)) continue // live work in this process, not crash recovery
       journal.phase = 'interrupted'; journal.failure = 'Daemon restarted during account handover; verify the exact native session. No restart was replayed.'
       if (poolState().switches[journal.channelId]?.requestId === journal.requestId) poolState().switches[journal.channelId] = journal
+      if (journal.automatic) uncertain.push(journal.channelId)
       changed = true
     }
     if (changed) save()
+    // An automatic move announced nothing before the daemon stopped.
+    for (const channelId of uncertain) await notify(channelId, MOVE_UNCERTAIN_NOTICE).catch(() => {})
   }
   // Measured capacity only, without the reservation estimate. Used solely when
   // the current account is exhausted and no account passes that estimate.
@@ -875,6 +895,21 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
     }
     if (changed) save()
   }
+  // A handover usually ends a pause within minutes, so the channel hears of one
+  // only once it has lasted: once per pause, and at most every half hour. The
+  // owner's copy went to the control channel when the turn was paused.
+  const pauseAnnounced = session => Boolean(session.usageLimitPause) &&
+    (session.usageLimitPauseNoticeAt || 0) >= (session.usageLimitPause.since || session.usageLimitPause.at)
+  const announceLastingPauses = async () => {
+    for (const session of Object.values(state.sessions || {})) {
+      const pause = session.usageLimitPause
+      if (!pause || !authoritative(session) || !session.pid || !session.tmux || pauseAnnounced(session) ||
+          now() - (pause.since || pause.at) < PAUSE_NOTICE_AFTER_MS ||
+          now() - (session.usageLimitPauseNoticeAt || 0) < PAUSE_NOTICE_INTERVAL_MS) continue
+      session.usageLimitPauseNoticeAt = now(); save()
+      await notify(session.channel, usageLimitPauseNotice({ channelId: session.channel, provider: providerOf(session) }).channel).catch(() => {})
+    }
+  }
   const tick = async () => {
     if (!enabled || tickRunning || persistenceFailed) return
     tickRunning = true
@@ -958,19 +993,19 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
         // A rejection left the provider untouched. Do not announce another
         // attempt, and keep another receipt, on every tick.
         if (last?.automatic && last.phase === 'rejected' && last.sessionId === session.id && now() - last.at < automaticRetryDelay(last)) {
-          wait(`rejected:${rejectionCauses[last.reason] || 'see the channel'}`)
+          wait(`rejected:${rejectionCauses[last.reason] || 'see daemon.log'}`)
           continue
         }
         const targetAccount = view.accounts.find(a => a.id === target)
         const requestId = `automatic-${crypto.randomUUID()}`
         try {
           await switchAccount(session, target, { requestId, automatic: true, usageLimit })
-          deferred.delete(session.channel)
+          deferred.delete(session.channel); delayedMoves.delete(session.channel)
         } catch (error) {
           // A journaled outcome was already explained by switchAccount.
           const journal = poolState().switches[session.channel]
           if (journal?.requestId === requestId) {
-            wait(journal.phase === 'interrupted' ? 'interrupted' : `rejected:${rejectionCauses[journal.reason] || 'see the channel'}`)
+            wait(journal.phase === 'interrupted' ? 'interrupted' : `rejected:${rejectionCauses[journal.reason] || 'see daemon.log'}`)
             continue
           }
           if (error.message === 'account_launch_unchecked') { wait(`launch-check:${launchState(targetAccount).reason}`); continue }
@@ -978,11 +1013,17 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
           // Held work that is not yet at a safe point for usage-limit maintenance
           // is retried on the next tick; its reason is logged and, if it lasts,
           // reported to the owner.
-          if (usageLimit) wait(`blocked:${error.blockReason || blockedText[error.message] || error.message}`)
-          else await notify(session.channel, 'Automatic account handover is blocked; inspect /sab-account.').catch(() => {})
+          const reason = error.blockReason || blockedText[error.message] || error.message
+          if (usageLimit) wait(`blocked:${reason}`)
+          // Any other session still works where it is, so this is only a delay.
+          else if (delayedMoves.get(session.channel) !== reason) {
+            delayedMoves.set(session.channel, reason)
+            log('automatic move waiting', session.channel, reason)
+          }
         }
       }
       reportWaiting(waiting, view)
+      await announceLastingPauses()
     } finally { tickRunning = false }
   }
   // An owner's own switch: the usage-limit rules apply when the pool measured

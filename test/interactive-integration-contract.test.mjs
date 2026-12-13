@@ -158,7 +158,7 @@ test('daemon re-adoption keeps a delegated task whose idle Claude worker shows t
 })
 
 test('the limit banner lifts a stale Claude poller\'s busy hold and marks the pause', async () => {
-  const sources = ['usageLimitSurface', 'usageLimitBlockReason', 'markSessionLimitPause']
+  const sources = ['usageLimitSurface', 'usageLimitBlockReason', 'recordLimitPause', 'markSessionLimitPause']
     .map(name => new RegExp(`\\n(?:async )?function ${name}\\([\\s\\S]*?\\n\\}\\n`).exec(daemon)?.[0] || '')
   assert.ok(sources.every(Boolean))
   let pane = LIMIT_BANNER_PANE

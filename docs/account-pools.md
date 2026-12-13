@@ -334,11 +334,27 @@ details stay in the control channel. Typed in a session channel,
 `/sab-account`, `/sab-account groups` and `/sab-usage limits` post the status,
 the picker and the account list to the control channel, and leave only a
 pointer in the session channel. The picker acts from the control channel on
-its exact session, which must still be bound to its own channel. A handover, a
-saved selection or a usage-limit pause tells the session channel what happened
-without naming an account; the owner gets a copy naming the accounts in the
-control channel. Without a control channel that copy is dropped, never posted
-to the session channel instead.
+its exact session, which must still be bound to its own channel. A switch
+someone chose, a saved selection or a usage-limit pause that lasts tells the
+session channel what happened without naming an account; the owner gets a copy
+naming the accounts in the control channel. Without a control channel that copy
+is dropped, never posted to the session channel instead.
+
+**Automatic moves are quiet.** When SAB moves a session by itself (at a usage
+limit, back to its preferred account, or off a draining one), its channel gets
+no message: not for the switch, the resume or the completion. The control
+channel still gets every move's notices. The session channel hears only of
+trouble:
+
+- the move was rejected three times in a row, once per run of rejections. The
+  earlier ones are logged and retried;
+- SAB could not confirm that the session resumed, also when a daemon restart
+  cut the move short. Check `/sab-status`, then reconcile it;
+- the provider did not start again, as for any resume;
+- a turn paused at a usage limit is still paused after 5 minutes, at most once
+  every half hour.
+
+A channel that was told of a problem is also told when the move completes.
 
 Private local JSON commands are:
 
@@ -365,10 +381,11 @@ State receipts are bounded to 4,096; exhaustion requires a designed migration,
 not silently pruning deduplication identities. Interrupted handovers block
 new input, automatic handover, and ordinary resume for that channel and require
 operator inspection. The next Slack prompt never silently retries them.
-A handover rejected before teardown leaves the provider running. Its notice
+A handover rejected before teardown leaves the provider running, and its notice
 names the cause. While the switch is still needed, SAB retries an automatic
-one after 15 minutes, doubling per consecutive rejection up to four hours. An
-explicit switch is never delayed.
+one after 15 minutes, doubling per consecutive rejection up to four hours, and
+announces the third rejection in a row. An explicit switch is announced and
+never delayed.
 `sab account pool reconcile --channel ID --session NATIVE_ID --request-id
 ORIGINAL_ID` (or `/sab-account reconcile ORIGINAL_ID`) verifies an already-live
 exact target without restarting or replaying input, and creates no automatic
@@ -497,8 +514,9 @@ refusal names the safe-boundary rule it hit.
 
 **Claude turns that end at a limit.** A turn can end at a usage limit before
 the poller saw a spinner, with no Stop, in every pool mode. Held work on an
-account the pool measured exhausted is paused (a marker, a ⏸️ notice) for the
-handover or the reset to resume. Held work that Claude itself continues at the
+account the pool measured exhausted is paused (a marker, and a ⏸️ notice: at
+once in the control channel, after 5 minutes in its own) for the handover or
+the reset to resume. Held work that Claude itself continues at the
 reset ("Continuing automatically at …") waits for that, with one notice, rather
 than being reported early. Any other limit-ended turn, including one whose
 continuation was cancelled, ends as it always did. A paused held turn counts as
@@ -568,8 +586,9 @@ return, a drain or a manual switch waits until the task is idle or reported.
   are often watchers that never end. Letting them survive would leave orphans
   that duplicate work once the agent restarts them. Shell commands reach only
   the agent's own prompt, never Slack or the log.
-- **Announcements.** The session's channel gets a notice that names no account,
-  and the control channel a copy that names both accounts. The task gains an
+- **Announcements.** The control channel gets a notice that names both accounts.
+  The session's own channel hears only of trouble, as for any automatic move,
+  and that notice names no account. The task gains an
   `accountHandovers` entry in the coordinator's team inbox, which records when
   and why the account moved and that the task continues. The entry names no
   account: its `fromAccount` and `toAccount` are always `null`, also for entries
@@ -583,7 +602,7 @@ return, a drain or a manual switch waits until the task is idle or reported.
   handovers until that channel is reconciled, so a systematic failure strands
   one session, not all. The halt is read from the journal, so it survives a
   daemon restart. A handover rejected before teardown retries after 2 minutes,
-  doubling up to 15, and is announced once.
+  doubling up to 15, and is announced at the third rejection in a row.
 
 - **Resume in place.** When no other account had capacity, a paused turn stays
   paused until its own account has measured capacity again. The monitor then
@@ -619,8 +638,8 @@ Codex sessions get the same handling:
   - The live poller pauses only when the pool can act: in auto mode, with the
     session's own account measured exhausted.
   - It never pauses a task that is still being dispatched.
-  - It posts a notice in the channel, naming no account, and a copy naming it
-    in the control channel.
+  - It posts a notice naming the account in the control channel. The session's
+    channel gets one, naming no account, if the pause lasts 5 minutes.
 - **Halt.** A Codex handover that ends uncertain halts only Codex handovers.
 - **Handover and resume.** Held work moves when the group has another Codex
   account with capacity, and otherwise resumes in place.

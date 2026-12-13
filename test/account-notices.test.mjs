@@ -76,7 +76,7 @@ test('a handover names no account in the session channel; the control channel ge
   assert.deepEqual(f.sent('CCONTROL'), [`<#CSESSION>: Account handover complete: ${TARGET} (Sentinel Group).`])
 })
 
-test('a usage-limit handover says only that the previous account was at its limit; the owner hears which accounts', async () => {
+test('an automatic usage-limit handover says nothing in the session channel; the owner hears which accounts', async () => {
   const f = pool({ mode: 'auto', quota: { mainkey: 99 }, restart: async (current, alias) => {
     current.account = alias; current.pid = 200
     return { note: 'The interrupted turn was asked to resume.' }
@@ -90,7 +90,7 @@ test('a usage-limit handover says only that the previous account was at its limi
   await f.runtime.tick()
   assert.equal(f.session.account, 'sparealias', 'the exhausted account handed the held task over')
   const task = '; team task `task-held` continues unchanged. The interrupted turn was asked to resume.'
-  assert.deepEqual(f.sent('CSESSION'), [`Account handover complete. The previous account had reached its usage limit${task}`])
+  assert.deepEqual(f.sent('CSESSION'), [])
   assert.deepEqual(f.sent('CCONTROL'), [`<#CSESSION>: Account handover complete: ${TARGET} (Sentinel Group). ${SOURCE} had reached its usage limit${task}`])
 })
 
@@ -294,6 +294,71 @@ test('a restart posts its neutral notice in the session channel, then the owner 
   assert.doesNotMatch(wiring, /\.email/)
 })
 
+test('an automatic move restarts and resumes the session without a word in its channel; the owner copy stays', async () => {
+  const source = between('async function restartSessionWithMutation(', '\nasync function switchAccount(')
+  const restartWith = async options => {
+    const touched = [], resumed = []
+    const deps = { reserveSessionMaintenance: () => ({ sessionId: 's', channel: 'CWORK' }), log: () => {},
+      post: async (channel, text) => { touched.push(['post', channel, text]) }, postOwnerNotice: async text => { touched.push(['owner', text]) },
+      maintenanceSessionIsAuthoritative: () => true, saveStateNow: () => {}, state: {}, stopReservedSession: async () => {},
+      resurrect: async (session, text, how) => { resumed.push(how) }, tmuxAlive: async () => true, scheduleUpdateGuardCleanup: () => {},
+      releaseSessionMaintenance: () => {}, claudeConversationGone: () => false }
+    const restart = new Function('deps', `const { ${Object.keys(deps).join(', ')} } = deps; return (${source});`)(deps)
+    await restart({ id: 's', tmux: 'sab-new' }, { mutate: () => {}, ...options })
+    return { touched, resumed }
+  }
+  assert.deepEqual(await restartWith({ notice: null, ownerNotice: 'details', quiet: true }), { touched: [['owner', 'details']], resumed: [{ quiet: true }] })
+  assert.deepEqual((await restartWith({ notice: 'neutral' })).resumed, [{ quiet: false }], 'every other restart announces its resume')
+  const wiring = between('  restart: async (session, alias, options) => {', '  notify: (channel, message) => post(channel, message),')
+  assert.match(wiring, /\n\s+notice: options\.automatic \? null : notices\.channel,\n/)
+  assert.match(wiring, /\n\s+quiet: Boolean\(options\.automatic\),\n/)
+})
+
+// Runs the real resurrect() and SessionStart completion against a fake terminal.
+async function resume({ quiet = false, attempts = [] } = {}) {
+  const posts = [], session = { id: 'native-one', channel: 'CWORK', cwd: '/work', tmux: 'sab-old', provider: 'claude' }
+  const launched = []
+  const deps = { post: async (channel, text) => { posts.push(text) }, crypto, path, log: () => {}, Date,
+    fs: { existsSync: () => true, mkdirSync: () => {} }, resurrectInFlight: new Map(), accountPools: { enabled: false, enforcing: false },
+    resumeCwd: current => current.cwd, saveState: () => {}, saveStateNow: () => {}, state: { channels: { CWORK: 'native-one' }, sessions: { 'native-one': session } },
+    providerOf, resumeArgs: () => [], claudeStartupStatusPath: name => name, removeClaudeStartupStatus: () => {}, nodeIdForSession: () => 'local',
+    executionNodes: { spawn: async (node, options) => { launched.push(options.tmuxName) }, tmuxAlive: async () => true }, providerLabel: () => 'Claude',
+    completeClaudeResumeReadiness: async (current, tmux) => {
+      if (attempts[launched.length - 1] === false) throw new Error('Claude exited')
+      await api.completeAuthoritativeSessionStart(current, 'claude', 'resume')
+    },
+    abandonResumeTmux: () => {}, tmuxKill: async () => {}, clearTeamInputReservation: () => {}, sleep: async () => {}, execFile: async () => {},
+    bootSessionInputClaims: { revoke: () => {} }, completedSessionStartTmux: new Map(), pendingSessionStartTmux: new Map(), updatingSessions: new Set(),
+    pendingSpawnChannels: new Map(), ensureSessionInputFence: () => null, ensureChannel: async current => current.channel, updateTopic: async () => {},
+    reportCodexModelMismatch: async () => {}, automationLifecycle: { correlateSessionStart: () => {} }, scheduleSessionInputDrain: () => {},
+    recoverSessionInputFence: () => 'superseded', drainingSessionInput: new Set(), sessionInputFenceOwners: new Map() }
+  const source = `${declaration('completeAuthoritativeSessionStart')}\n${between('// Terminals resumed without a word', '\nconst pendingBySid = new Map()')}\n`
+  const api = new Function('deps', `const { ${Object.keys(deps).join(', ')} } = deps\nconst pendingBySid = new Map()\n${source}` +
+    'return { resurrect, completeAuthoritativeSessionStart, quietResumes }')(deps)
+  await api.resurrect(session, undefined, { quiet })
+  return { posts, api, session, deps }
+}
+
+test('a quiet resume posts neither the waking nor the resumed line; any other resume posts both', async () => {
+  assert.deepEqual((await resume()).posts, ['⏳ *Waking this session up on the Mac…*', '▶️ *Resumed*'])
+  const quiet = await resume({ quiet: true })
+  assert.deepEqual(quiet.posts, [])
+  assert.equal(quiet.api.quietResumes.size, 0, 'the marker ends with the resume it belongs to')
+  // The same session resumed later by someone's message is announced again.
+  quiet.session.pid = null
+  quiet.deps.resurrectInFlight.clear()
+  await quiet.api.resurrect(quiet.session, 'hello')
+  assert.deepEqual(quiet.posts, ['⏳ *Waking this session up on the Mac…*', '▶️ *Resumed*'])
+})
+
+test('a quiet resume that needs a second launch stays quiet, and one that fails says so', async () => {
+  assert.deepEqual((await resume({ quiet: true, attempts: [false, true] })).posts, [])
+  const failed = await resume({ quiet: true, attempts: [false, false] })
+  assert.equal(failed.posts.length, 1)
+  assert.match(failed.posts[0], /^⚠️ \*The provider process did not initialize\*/)
+  assert.equal(failed.api.quietResumes.size, 0)
+})
+
 async function spawnFrom(channel, { flags = ['--account', 'sparealias'], launch = null, control = 'CCONTROL' } = {}) {
   const { spawnNotice } = await notices()
   const io = slack(control)
@@ -359,6 +424,6 @@ test('no daemon or pool post to a session channel writes an account into its tex
   assert.deepEqual(posts, [])
   const notifies = runtimeSource.split('\n').filter(line => /\bnotify\(/.test(line) && /\.email|group\.name|\bref\.(?:alias|profile)\b/.test(line))
   assert.deepEqual(notifies, [])
-  // The pollers' usage-limit pauses use the shared builder.
+  // The pollers' usage-limit pauses use the shared builder, for the owner's copy only.
   assert.equal(daemon.split('usageLimitPauseNotice({').length - 1, 2)
 })

@@ -70,7 +70,7 @@ test('Claude resurrection fails closed on timeout, rebound tmux, and unrelated P
 })
 
 test('daemon retries Claude only after failed exact-hook adoption and reports final failure', () => {
-  const resurrection = /async function resurrect\(session, text\) \{([\s\S]*?)\n\}\nconst pendingBySid/.exec(daemon)?.[1] || ''
+  const resurrection = /async function resurrect\(session, text[^)]*\) \{([\s\S]*?)\n\}\nconst pendingBySid/.exec(daemon)?.[1] || ''
   assert.match(resurrection, /provider === 'claude'[\s\S]*completeClaudeResumeReadiness\(session, tmuxName, startupStatusPath\)/)
   assert.match(resurrection, /Claude resume readiness failed[\s\S]*abandonResumeTmux\(tmuxName\)[\s\S]*tmuxKill\(tmuxName\)[\s\S]*continue/)
   assert.match(resurrection, /clearTeamInputReservation\(session\)/)
