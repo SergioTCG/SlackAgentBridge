@@ -6,6 +6,23 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Changed
+
+- An automatic account move that works no longer posts in the session's
+  channel. Each one used to post up to four lines there ("Switching
+  subscription", "Waking this session up", "Resumed" and "Account handover
+  complete"), so in a quiet channel most notifications were about account
+  moves. The control channel still gets every move's notices, with the
+  accounts. A switch that someone chooses still announces itself.
+  - The channel still hears of trouble: a move rejected three times in a row, a
+    move that SAB could not confirm had resumed, a provider that did not start,
+    and a turn still paused at a usage limit after 5 minutes. A channel that was
+    told of a problem is also told when the move completes.
+  - A move that a daemon restart cut short is now announced too. It used to
+    leave only the notice that it had started.
+  - A first or second rejection, or a move that is only waiting, goes to
+    `daemon.log` and is tried again as before.
+
 ### Fixed
 
 - An account move no longer strands a Claude session at Claude Code's "This

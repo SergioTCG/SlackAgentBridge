@@ -26,6 +26,8 @@ const declaration = name => {
   return found
 }
 
+const recordLimitPause = new Function(`${declaration('recordLimitPause')}\nreturn recordLimitPause`)()
+
 async function pollerAtLimit({ pane = BANNER_PANE, held = true, exhausted = true, pending = false, dispatching = false, restartingNow = false,
   notices = new Map() } = {}) {
   const block = between('const limit = line || form || holdAnsweredForm ? null : claudeUsageLimitSurface(pane)', 'const decision = claudePollerDecision({')
@@ -35,7 +37,7 @@ async function pollerAtLimit({ pane = BANNER_PANE, held = true, exhausted = true
   const deps = { line: '', form: null, holdAnsweredForm: false, pane, claudeUsageLimitSurface, holdsUsageLimitWork, session, p, observation: {},
     state: { teamTasks: { task: { status: dispatching ? 'dispatching' : 'running' } } },
     accountPools: { measuredExhaustion: () => exhausted ? { accountId: 'acct-out', email: 'out@example.test' } : null },
-    ownsAutomationRecord: () => false, teamProviderPollerObservationCurrent: () => true, limitPauseNotices: notices,
+    ownsAutomationRecord: () => false, teamProviderPollerObservationCurrent: () => true, limitPauseNotices: notices, recordLimitPause,
     restarting: new Set(restartingNow ? ['worker-one'] : []), clearQuestionForm: async () => calls.push('clear form'),
     stopPoller: () => calls.push('stop'), saveStateNow: () => calls.push('save'), clearStatus: async () => calls.push('clear'),
     log: message => calls.push(message), post: async (channel, text) => { calls.push(`post ${channel}: ${text}`) },
@@ -50,9 +52,8 @@ test('a held Claude turn that a usage limit ended at once is paused instead of r
   assert.equal(p.stopped, true)
   assert.deepEqual(session.usageLimitPause.accountId, 'acct-out')
   assert.deepEqual(calls.slice(0, 5), ['stop', 'save', 'clear', 'clear form', 'Claude turn paused at a usage limit'])
-  // The session channel never hears which account; the owner's copy says.
-  assert.match(calls.at(-2), /^post CWORK: ⏸️ Claude hit its account's usage limit\. SAB paused this turn/)
-  assert.doesNotMatch(calls.at(-2), /example\.test/)
+  // The session channel hears only of a pause that lasts, from the monitor.
+  assert.ok(!calls.some(call => call.startsWith('post ')))
   assert.match(calls.at(-1), /^owner: ⏸️ <#CWORK>: Claude hit the usage limit on out@example\.test\. SAB paused this turn/)
 })
 
@@ -65,12 +66,28 @@ test("held work at Claude's limit chooser is paused like the notice, for the han
   assert.equal(session.usageLimitPause.accountId, 'acct-out')
 })
 
-test('a pause is announced once per half hour, however often the limit ends a turn', async () => {
+test('the owner hears of a pause once per half hour, however often the limit ends a turn', async () => {
   const notices = new Map()
   const first = await pollerAtLimit({ notices }), second = await pollerAtLimit({ notices })
-  assert.ok(first.calls.some(call => call.startsWith('post ')))
-  assert.ok(!second.calls.some(call => call.startsWith('post ')), 'the second pause is quiet')
+  assert.ok(first.calls.some(call => call.startsWith('owner: ')))
+  assert.ok(!second.calls.some(call => call.startsWith('owner: ')), 'the second pause is quiet')
   assert.ok(second.session.usageLimitPause, 'but still recorded')
+})
+
+test('a pause keeps its first sighting through later ones, and starts anew on another account', () => {
+  const session = {}
+  recordLimitPause(session, 'acct-out')
+  const first = session.usageLimitPause.since
+  assert.equal(first, session.usageLimitPause.at)
+  session.usageLimitPause = { at: 1000, accountId: 'acct-out', since: 400 }
+  recordLimitPause(session, 'acct-out')
+  assert.equal(session.usageLimitPause.since, 400)
+  assert.ok(session.usageLimitPause.at > 1000, 'the latest sighting still moves')
+  session.usageLimitPause = { at: 1000, accountId: 'acct-out' } // written by an earlier version
+  recordLimitPause(session, 'acct-out')
+  assert.equal(session.usageLimitPause.since, 1000)
+  recordLimitPause(session, 'acct-other')
+  assert.equal(session.usageLimitPause.since, session.usageLimitPause.at)
 })
 
 test('a limit-ended turn ends unless it is held work the pool can move, or Claude scheduled its own continuation of it', async () => {
