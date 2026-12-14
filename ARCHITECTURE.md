@@ -744,7 +744,10 @@ tool call. SAB therefore ties each card to the `PreToolUse` hook that precedes
 the question, and closes the card once that exact call has a result in the
 transcript of the agent that made it. A card whose call is unknown stays open
 until Slack answers it. The pane is no evidence here: the command menu and the
-transcript view cover a question that is still open.
+transcript view cover a question that is still open. A card still open after
+an hour gets one reminder in its channel, with a link to it. The record keeps
+`remindedAt`, so a restart does not repeat it. Codex and Pi questions expire
+after 9.5 minutes, before any reminder.
 
 ### Codex
 
