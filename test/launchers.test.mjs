@@ -73,6 +73,34 @@ test('Claude runner loads its private channel server as a development channel', 
   } finally { fs.rmSync(temp, { recursive: true, force: true }) }
 })
 
+// Claude Code stops a resumed conversation at a question in two cases: when it
+// continues on another login (2.1.339), and when it is large, has been idle for
+// a while and has a prepared summary. Nobody is at a detached session's terminal
+// to answer, so the runner turns both questions off.
+test('Claude runner resumes a conversation without a question to answer', () => {
+  const quiet = { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1', CLAUDE_CODE_RESUME_TOKEN_THRESHOLD: '1000000000' }
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-claude-resume-questions-'))
+  try {
+    const log = path.join(temp, 'claude-env')
+    fs.writeFileSync(path.join(temp, 'claude'), `#!/bin/bash\nprintf "%s\\n" ${Object.keys(quiet).map(name => `"${name}=\${${name}-unset}"`).join(' ')} > "$CLAUDE_TEST_LOG"\n`, { mode: 0o755 })
+    const launch = (extra = {}) => {
+      const env = {}
+      for (const [key, value] of Object.entries(process.env)) {
+        // An enclosing SAB or Claude session must not steer the launch under test.
+        if (!/^(CCS_|CLAUDE)/.test(key) && key !== 'TMUX') env[key] = value
+      }
+      Object.assign(env, { PATH: `${temp}:${process.env.PATH}`, CCS_CONFIG_DIR: temp, CCS_NO_TMUX: '1', CLAUDE_TEST_LOG: log, ...extra })
+      const run = spawnSync(sab, ['__run', 'claude', '--resume', 'session-id'], { encoding: 'utf8', env })
+      assert.equal(run.status, 0, run.stderr)
+      return Object.fromEntries(fs.readFileSync(log, 'utf8').trim().split('\n').map(line => line.split('=')))
+    }
+    assert.deepEqual(launch(), quiet)
+    assert.deepEqual(launch({ CCS_POOL_ACCOUNT: '1' }), quiet)
+    // An operator who sets a variable keeps that question.
+    for (const name of Object.keys(quiet)) assert.deepEqual(launch({ [name]: '0' }), { ...quiet, [name]: '0' })
+  } finally { fs.rmSync(temp, { recursive: true, force: true }) }
+})
+
 test('Claude trust helper selects the affirmative row instead of confirming the default exit', () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-claude-trust-'))
   try {

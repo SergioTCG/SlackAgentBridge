@@ -9,7 +9,8 @@ const link = channelId => `<#${channelId}>`
 const RESUME = 'resuming the same conversation with its current settings…'
 const LEGACY_ATTESTED = ' Legacy token identity is owner-attested only; this does not authorize automatic switching.'
 
-// The restart that moves a session to another account.
+// The restart that moves a session to another account. An automatic move posts
+// only the owner's copy of this and of its completion.
 export function handoverStartNotice({ channelId, source = null, target, usageLimit = false, taskId = null }) {
   if (!usageLimit) {
     return { channel: `🔐 Switching subscription; ${RESUME}`, owner: `🔐 ${link(channelId)}: Switching subscription to ${target.email}; ${RESUME}` }

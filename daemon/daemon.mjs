@@ -73,6 +73,7 @@ import {
 import {
   claudeAssistantTextSinceOffset, notePeerMessageRecords, staleTeamTurnTranscriptPrefixBytes, teamTurnAssistantTranscript,
 } from './claude-transcript.mjs'
+import { createPermissionWatch } from './claude-permission.mjs'
 import {
   nextStructuredQuestion, questionBlocks, questionFormFromPane, questionFormMatches, questionFormsFromHook,
 } from './claude-question.mjs'
@@ -374,13 +375,16 @@ const accountPools = createAccountPoolRuntime({
   },
   restart: async (session, alias, options) => {
     let preflightPassed = false, usageLimit = null
-    // The session channel hears that its account changes; which accounts, only the owner.
+    // A chosen switch says in the session channel that its account changes; which
+    // accounts, only the owner hears. An automatic move is quiet there: the pool
+    // speaks up if it goes wrong.
     const notices = handoverStartNotice({ channelId: session.channel, source: options.source, target: options.account,
       usageLimit: options.usageLimit, taskId: options.taskMaintenance?.taskId || null })
     try { await restartSessionWithMutation(session, {
     expectedSessionId: options.expectedSessionId,
-    notice: notices.channel,
+    notice: options.automatic ? null : notices.channel,
     ownerNotice: notices.owner,
+    quiet: Boolean(options.automatic),
     beforeMutation: async () => {
       options.authorize()
       if (options.usageLimit) {
@@ -1005,7 +1009,7 @@ async function clearQuestionForm(session) {
   try { await web.chat.update({ channel: session.channel, ts: q.ts, text: '✅ Question answered', blocks: [{ type: 'section', text: { type: 'mrkdwn', text: '❓ → ✅ _answered — the turn continues_' } }] }) } catch {}
 }
 
-const limitPauseNotices = new Map() // session → when its last pause was announced
+const limitPauseNotices = new Map() // session → when the owner last heard of its pause
 function startPoller(session) {
   if (pollers.has(session.id)) return
   const p = {
@@ -1071,7 +1075,7 @@ function startPoller(session) {
         if (restarting.has(session.id) || !teamProviderPollerObservationCurrent(p, observation)) return
         p.stopped = true
         stopPoller(session)
-        session.usageLimitPause = { at: Date.now(), accountId: exhaustion.accountId }
+        recordLimitPause(session, exhaustion.accountId)
         saveStateNow(state)
         await clearStatus(session)
         // An answered form left behind would read as a question awaiting an answer.
@@ -1079,9 +1083,8 @@ function startPoller(session) {
         log('Claude turn paused at a usage limit', session.id.slice(0, 8))
         if (Date.now() - (limitPauseNotices.get(session.id) || 0) > 30 * 60000) {
           limitPauseNotices.set(session.id, Date.now())
-          const pause = usageLimitPauseNotice({ channelId: session.channel, provider: 'claude', email: exhaustion.email })
-          await post(session.channel, pause.channel).catch(() => {})
-          await postOwnerNotice(pause.owner)
+          // The session's own channel hears from the pool's monitor, and only if the pause lasts.
+          await postOwnerNotice(usageLimitPauseNotice({ channelId: session.channel, provider: 'claude', email: exhaustion.email }).owner)
         }
         return
       }
@@ -1269,13 +1272,11 @@ function startCodexPoller(session) {
         // task, turn authority and reservation stay.
         p.stopped = true
         stopPoller(session)
-        session.usageLimitPause = { at: Date.now(), accountId: exhaustion.accountId }
+        recordLimitPause(session, exhaustion.accountId)
         saveStateNow(state)
         await clearStatus(session)
         log('Codex turn paused at a usage limit', session.id.slice(0, 8))
-        const pause = usageLimitPauseNotice({ channelId: session.channel, provider: 'codex', email: exhaustion.email })
-        await post(session.channel, pause.channel).catch(() => {})
-        await postOwnerNotice(pause.owner)
+        await postOwnerNotice(usageLimitPauseNotice({ channelId: session.channel, provider: 'codex', email: exhaustion.email }).owner)
         return
       }
       if (idleDecision.action === 'release' && session.teamActiveTaskId) {
@@ -2461,7 +2462,7 @@ async function completeAuthoritativeSessionStart(session, provider, source) {
     pendingSpawnChannels.delete(tmux)
     const ch = await ensureChannel(session)
     await updateTopic(session) // existing channels also need fresh SessionStart metadata
-    if (source === 'resume') await post(ch, '▶️ *Resumed*')
+    if (source === 'resume' && !quietResumes.has(tmux)) await post(ch, '▶️ *Resumed*')
     else if (source === 'clear') await post(ch, '🧹 *Context cleared* — same channel, fresh session')
     if (provider === 'codex') await reportCodexModelMismatch(session)
     automationLifecycle.correlateSessionStart(session)
@@ -2474,6 +2475,7 @@ async function completeAuthoritativeSessionStart(session, provider, source) {
     }
     if (pendingSessionStartTmux.get(sid) === tmux) pendingSessionStartTmux.delete(sid)
     completedSessionStartTmux.set(sid, tmux)
+    quietResumes.delete(tmux)
 
     // Keep the fence until the sole ordered consumer has delivered every item,
     // including messages arriving while an earlier paste is in flight.
@@ -2996,6 +2998,25 @@ async function processHook(body, ppid, tmux, flags, account, requestedProvider =
 // ---- permission relay -------------------------------------------------------
 const codexPermissionWaiters = new Map() // short request id → held hook response
 const piPermissionWaiters = new Map() // short request id → held extension response
+function closePermissionCard(request, reason) {
+  web.chat.update({
+    channel: request.channel, ts: request.ts,
+    text: `⌛ Permission request closed (${reason})`,
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `⌛ *Permission request closed* — ${reason}` } }],
+  }).catch(() => {})
+}
+// A Claude question that ends in the terminal: see claude-permission.mjs.
+const permissionWatch = createPermissionWatch({
+  perms: () => state.perms,
+  close(rid, request) {
+    delete state.perms[rid]
+    saveState(state)
+    log('permission ended in the terminal', rid, request.tool, '→ session pid', request.pid)
+    closePermissionCard(request, 'answered or cancelled in the terminal')
+  },
+})
+setInterval(() => permissionWatch.sweep().catch(error =>
+  log('permission sweep failed', String(error?.message || error))), 3000).unref?.()
 function clearPermissionsForPid(pid, reason = 'session ended') {
   if (!pid) return 0
   let cleared = 0
@@ -3011,11 +3032,7 @@ function clearPermissionsForPid(pid, reason = 'session ended') {
         ? JSON.stringify(waiter.kind === 'trust' ? { trusted: 'no', remember: false } : { behavior: 'deny', reason })
         : '{}')
     }
-    web.chat.update({
-      channel: request.channel, ts: request.ts,
-      text: `⌛ Permission request closed (${reason})`,
-      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `⌛ *Permission request closed* — ${reason}` } }],
-    }).catch(() => {})
+    closePermissionCard(request, reason)
     cleared++
   }
   if (cleared) saveState(state)
@@ -3243,7 +3260,9 @@ async function completeClaudeResumeReadiness(session, tmuxName, startupStatusPat
   })
 }
 
-async function resurrect(session, text) {
+// Terminals resumed without a word in their channel. Failures still post there.
+const quietResumes = new Set()
+async function resurrect(session, text, { quiet = false } = {}) {
   const inflight = resurrectInFlight.get(session.id)
   if (inflight && Date.now() - inflight < 90000) return // already waking; message is queued
   resurrectInFlight.set(session.id, Date.now())
@@ -3272,7 +3291,7 @@ async function resurrect(session, text) {
         return post(session.channel, `❌ Can't resume — folder \`${session.cwd}\` is gone and couldn't be recreated (${e?.code || e}). The transcript is preserved; resume manually with \`${manual}\` from a valid directory.`)
       }
     }
-    await post(session.channel, '⏳ *Waking this session up on the Mac…*')
+    if (!quiet) await post(session.channel, '⏳ *Waking this session up on the Mac…*')
     // No provider receives queued input through launch argv. Codex's exact-tmux
     // hookless adoption makes an idle resume discoverable without starting the
     // turn, after which the shared ordered drain owns every queued prompt.
@@ -3280,6 +3299,7 @@ async function resurrect(session, text) {
     // Start headlessly and verify that the tmux-owned provider materializes.
     for (let attempt = 1; attempt <= 2; attempt++) {
       const tmuxName = `sab-res-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`
+      if (quiet) { quietResumes.delete(lastTmuxName); quietResumes.add(tmuxName) }
       lastTmuxName = tmuxName
       const startupStatusPath = provider === 'claude' ? claudeStartupStatusPath(tmuxName) : null
       session.tmux = tmuxName
@@ -3357,6 +3377,7 @@ async function resurrect(session, text) {
   } finally {
     if (!up) {
       resurrectInFlight.delete(session.id)
+      quietResumes.delete(lastTmuxName)
     }
   }
 }
@@ -7316,6 +7337,7 @@ async function restartSessionWithMutation(session, {
   beforeMutation,
   afterStop,
   resumesTurn = false,
+  quiet = false,
 } = {}) {
   if (claudeConversationGone(session)) throw new Error('no conversation to resume yet: send this Claude session a first message, then try again. Nothing was changed.')
   const reservation = reserveSessionMaintenance(session, { expectedSessionId })
@@ -7335,7 +7357,7 @@ async function restartSessionWithMutation(session, {
     saveStateNow(state)
     await stopReservedSession(session, reservation, null, { resumesTurn })
     if (afterStop) await afterStop()
-    await resurrect(session)
+    await resurrect(session, undefined, { quiet })
     if (!session.tmux || !(await tmuxAlive(session.tmux))) {
       throw new Error('replacement tmux session did not become active')
     }
@@ -7502,13 +7524,18 @@ const ownsAutomationRecord = session => Object.values(state.automations || {}).s
 // The pause marker is the only thing an in-place resume trusts. The monitor
 // records it for held work whose pane shows the limit as the latest output
 // while it measures that session's own account exhausted; any new prompt or a
-// handover clears it.
+// handover clears it. `at` is the latest sighting, `since` the first.
+function recordLimitPause(session, accountId) {
+  const prior = session.usageLimitPause, at = Date.now()
+  session.usageLimitPause = { at, accountId, since: prior?.accountId === accountId ? prior.since || prior.at : at }
+}
+
 async function markSessionLimitPause(session, accountId) {
   const provider = providerOf(session)
   if (!['claude', 'codex'].includes(provider) || !accountId || !session.tmux || !(session.pid && pidAlive(session.pid)) ||
       !holdsUsageLimitWork(session, { automationOwned: ownsAutomationRecord(session) })) return false
   if (!usageLimitSurface(provider, await tmuxCapture(session.tmux))) return false
-  session.usageLimitPause = { at: Date.now(), accountId }
+  recordLimitPause(session, accountId)
   saveState(state)
   return true
 }
@@ -7518,7 +7545,7 @@ async function markSessionLimitPause(session, accountId) {
 function markBootLimitPause(session) {
   const accountId = accountPools.accountIdFor(session)
   if (session.usageLimitPause || !accountId || !holdsUsageLimitWork(session, { automationOwned: ownsAutomationRecord(session) })) return
-  session.usageLimitPause = { at: Date.now(), accountId }
+  recordLimitPause(session, accountId)
 }
 
 // Resume a marked turn in place once a newer reading shows its own account has
@@ -9250,7 +9277,10 @@ http.createServer(async (req, res) => {
     for await (const c of req) body += c
     res.end('ok')
     try {
-      await onHook({ ...JSON.parse(body), sab_account_profile: req.headers['x-ccs-account-profile'] }, url.searchParams.get('ppid'), url.searchParams.get('tmux'),
+      const hook = JSON.parse(body)
+      // Before any await: the question this call may raise follows within milliseconds.
+      if ((req.headers['x-ccs-provider'] || 'claude') === 'claude') permissionWatch.noteCall(hook)
+      await onHook({ ...hook, sab_account_profile: req.headers['x-ccs-account-profile'] }, url.searchParams.get('ppid'), url.searchParams.get('tmux'),
         req.headers['x-ccs-flags'], req.headers['x-ccs-account'], req.headers['x-ccs-provider'] || 'claude')
     }
     catch (e) { log('hook error', String(e)) }
@@ -9307,8 +9337,9 @@ http.createServer(async (req, res) => {
       const pid = await resolveClaudePid(url.searchParams.get('ppid'))
       const session = sessionByPid(pid)
       if (!session?.channel) { log('perm-request: no channel for pid', pid); return }
+      const calls = permissionWatch.callsFor(session.id, p)
       const ts = await postPermissionPrompt(session.channel, p)
-      state.perms[p.request_id] = { pid, channel: session.channel, ts, tool: p.tool_name || 'tool' }
+      state.perms[p.request_id] = { pid, channel: session.channel, ts, tool: p.tool_name || 'tool', ...(calls.length ? { calls } : {}) }
       saveState(state)
       log('perm-request', p.request_id, p.tool_name, '→', session.id.slice(0, 8))
     } catch (e) { log('perm-request error', String(e)) }

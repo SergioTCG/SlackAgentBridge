@@ -6,8 +6,58 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Changed
+
+- An automatic account move that works no longer posts in the session's
+  channel. Each one used to post up to four lines there ("Switching
+  subscription", "Waking this session up", "Resumed" and "Account handover
+  complete"), so in a quiet channel most notifications were about account
+  moves. The control channel still gets every move's notices, with the
+  accounts. A switch that someone chooses still announces itself.
+  - The channel still hears of trouble: a move rejected three times in a row, a
+    move that SAB could not confirm had resumed, a provider that did not start,
+    and a turn still paused at a usage limit after 5 minutes. A channel that was
+    told of a problem is also told when the move completes.
+  - A move that a daemon restart cut short is now announced too. It used to
+    leave only the notice that it had started.
+  - A first or second rejection, or a move that is only waiting, goes to
+    `daemon.log` and is tried again as before.
+
 ### Fixed
 
+- An account move no longer strands a Claude session at Claude Code's "This
+  session belongs to another account" chooser. Since Claude Code 2.1.339, a
+  conversation resumed on a login other than the one that started it waits
+  there for a key, and the default choice exits. Every account move resumes on
+  another login, so a moved session sat at the chooser. The automatic
+  usage-limit move then found the replacement never ready and halted further
+  moves until the channel was reconciled. The chooser's copy option continues
+  under a new session ID, which SAB does not follow.
+  - SAB now starts Claude with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, so the
+    conversation continues in place under the same session ID. An operator who
+    sets the variable keeps their own value.
+  - A session already waiting at the chooser stays there, because SAB sends
+    that screen no key. Its next launch continues in place.
+- Resuming a large, idle Claude conversation no longer waits at "Resume from
+  summary". Claude Code prepares a summary of a large conversation in the
+  background. Once the conversation has been idle for a while, its next resume
+  asks whether to use that summary or resume in full. A session started from
+  Slack, or moved by the account pool, waited there for a key. An automatic
+  usage-limit move then halted further moves, as above.
+  - SAB now starts Claude with `CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=1000000000`,
+    so the whole conversation resumes without the question. An operator who
+    sets the variable keeps their own value.
+  - A session already waiting at the question needs that one answer. Its next
+    launch resumes without asking.
+- An approval card closes by itself when its question was answered or cancelled
+  in the terminal. Claude Code relays the question to Slack but does not report
+  that it ended, so the card stayed open and the session still counted as
+  waiting for a permission. Team tasks for it stayed queued, and its account
+  could not be switched, until someone pressed a button on the old card.
+  - SAB ties each card to its exact tool call, and closes the card once that
+    call has a result in Claude's transcript. A question that is still open
+    keeps its card, also while another screen covers it in the terminal.
+  - A card posted before this version still needs a button.
 - `/sab-new codex` now creates its private session channel when Codex defers
   its `SessionStart` hook. The root App Server event is accepted only for the
   exact Slack-requested process, directory and terminal, through the normal

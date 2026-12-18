@@ -169,7 +169,7 @@ test('hookless adoption rejects rebound channels and tmux identities without mut
 })
 
 test('every successful generic Codex resurrection completes lifecycle adoption before returning', () => {
-  const resurrection = /async function resurrect\(session, text\) \{([\s\S]*?)\n\}\nconst pendingBySid/.exec(daemon)?.[1] || ''
+  const resurrection = /async function resurrect\(session, text[^)]*\) \{([\s\S]*?)\n\}\nconst pendingBySid/.exec(daemon)?.[1] || ''
   assert.match(resurrection, /if \(provider === 'codex'\) \{[\s\S]*completeCodexResumeReadiness\(session, 'session resurrection'\)/)
   assert.match(resurrection, /Codex resume readiness failed[\s\S]*tmuxKill\(tmuxName\)[\s\S]*continue/)
   assert.match(daemon, /async function completeCodexResumeReadiness[\s\S]*waitForCodexResumeClaim[\s\S]*adoptHooklessCodexResume/)

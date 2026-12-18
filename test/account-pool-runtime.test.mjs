@@ -151,11 +151,12 @@ test('credential mismatch is rejected before teardown and does not poison the cu
   runtime.assertInputAllowed(session)
 })
 
-test('a rejected automatic handover names its cause once and backs off instead of retrying every tick', async () => {
+test('a rejected automatic handover backs off, and its channel hears only of the third rejection in a row and of the success after it', async () => {
   let time = now, idle = true, restarts = 0
+  const logs = []
   // 89% leaves 11% measured headroom, which the reservation estimate exhausts:
   // the ordinary path, not a usage limit.
-  const { runtime, session, other, notices, state } = setup({ mode: 'auto', now: () => time,
+  const { runtime, session, other, notices, state } = setup({ mode: 'auto', now: () => time, log: (...args) => logs.push(args.join(' ')),
     readQuota: async account => normalizeQuotaObservation({ provider: 'claude', observedAt: time, identity: { email: account.email, principalId: account.id },
       quota: { five_hour: { utilization: account.key === 'primary' ? 89 : 10, resets_at: new Date(time + 3600000).toISOString() } } }),
     restart: async (current, alias) => {
@@ -170,26 +171,120 @@ test('a rejected automatic handover names its cause once and backs off instead o
   const first = state.accountPools.switches.CMINE
   assert.equal(first.phase, 'rejected')
   assert.equal(first.reason, 'account_switch_not_proven_idle')
-  assert.deepEqual(notices.map(n => n.notice), ['Account handover was rejected before teardown: its terminal was not proven idle. ' +
-    'The existing provider was not stopped. If it is still needed, SAB retries automatically in 15 min.'])
+  assert.deepEqual(logs.filter(line => line.startsWith('automatic handover rejected')),
+    ['automatic handover rejected CMINE account_switch_not_proven_idle attempt 1'])
   const receipts = Object.keys(state.accountPools.receipts).length
   for (const minutes of [1, 5, 14]) { time = now + minutes * 60000; await runtime.tick() }
   assert.equal(Object.keys(state.accountPools.receipts).length, receipts, 'no attempt inside the back-off window')
-  assert.equal(notices.length, 1)
   time = now + 16 * 60000
   await runtime.tick()
   const second = state.accountPools.switches.CMINE
   assert.equal(second.attempt, 2)
-  assert.match(notices.at(-1).notice, /retries automatically in 30 min\.$/)
-  assert.equal(notices.length, 2, 'a journaled rejection is not repeated as a generic blocked notice')
   time += 29 * 60000
   await runtime.tick()
   assert.equal(state.accountPools.switches.CMINE, second, 'the doubled window holds')
-  idle = true; time += 2 * 60000
+  assert.deepEqual(notices, [], 'a delayed move is logged, not announced')
+  time += 2 * 60000
+  await runtime.tick()
+  assert.equal(state.accountPools.switches.CMINE.attempt, 3)
+  const announced = ['⚠️ SAB tried 3 times to move this session to another account and could not: its terminal was not proven idle. ' +
+    'Nothing was stopped. If the move is still needed, SAB tries again in 1 h.']
+  assert.deepEqual(notices.map(n => n.notice), announced)
+  time += 61 * 60000
+  await runtime.tick()
+  assert.equal(state.accountPools.switches.CMINE.attempt, 4)
+  assert.deepEqual(notices.map(n => n.notice), announced, 'one notice per run of rejections')
+  idle = true; time += 121 * 60000
   await runtime.tick()
   assert.equal(state.accountPools.switches.CMINE.phase, 'committed')
+  assert.deepEqual(notices.map(n => n.notice), [...announced, 'Account handover complete.'], 'a channel that heard of the trouble hears that it ended')
   assert.equal(session.account, 'second')
   assert.equal(restarts, 3)
+})
+
+test('an automatic move that works, also after one rejection, says nothing in its channel; a chosen one still does', async () => {
+  let time = now, idle = true
+  const f = setup({ mode: 'auto', now: () => time,
+    readQuota: async account => normalizeQuotaObservation({ provider: 'claude', observedAt: time, identity: { email: account.email, principalId: account.id },
+      quota: { five_hour: { utilization: account.key === 'primary' ? 89 : 10, resets_at: new Date(time + 3600000).toISOString() } } }),
+    restart: async (current, alias) => {
+      if (!idle) throw Object.assign(new Error('account_switch_not_proven_idle'), { accountPreflightRejected: true })
+      current.account = alias; current.pid = 200
+    } })
+  f.other.pid = null
+  await f.runtime.switchAccount(f.session, 'second', { requestId: 'prove-outward' })
+  await f.runtime.switchAccount(f.session, 'primary', { requestId: 'prove-return' })
+  assert.deepEqual(f.notices.map(n => n.notice), ['Account handover complete.', 'Account handover complete.'], 'the owner asked for these')
+  f.notices.length = 0; idle = false
+  await f.runtime.tick()
+  assert.equal(f.state.accountPools.switches.CMINE.phase, 'rejected')
+  idle = true; time += 16 * 60000
+  await f.runtime.tick()
+  assert.equal(f.state.accountPools.switches.CMINE.phase, 'committed')
+  assert.equal(f.session.account, 'second')
+  assert.deepEqual(f.notices, [])
+})
+
+const UNCERTAIN = '⚠️ SAB was moving this session to another account and could not confirm that it resumed. ' +
+  'It will not try again by itself: check /sab-status, then reconcile the move from /sab-account.'
+
+test('an automatic move that may not have resumed is announced in its channel at once', async () => {
+  const f = await usageLimitFixture({ restart: async (current, alias, options) => {
+    current.account = alias; current.pid = 200
+    if (options.automatic) throw new Error('resume never became ready')
+  } })
+  await f.runtime.tick()
+  assert.equal(f.state.accountPools.switches.CMINE.phase, 'interrupted')
+  assert.deepEqual(f.notices, [{ channel: 'CMINE', notice: UNCERTAIN }])
+  await f.runtime.tick()
+  assert.equal(f.notices.length, 1, 'once, not on every tick')
+})
+
+test('an automatic move that fails because state cannot be saved is announced, since no later one is tried', async () => {
+  let f = null
+  // The disk fills up when the move writes its own journal.
+  f = await usageLimitFixture({ persist: () => { if (f?.state.accountPools.switches.CMINE?.automatic) throw new Error('disk full') } })
+  await assert.rejects(f.runtime.tick(), /account_pool_persistence_failed/)
+  assert.equal(f.restarts.length, 0)
+  const announced = [{ channel: 'CMINE', notice: 'Account handover was rejected before teardown. The existing provider was not stopped.' }]
+  assert.deepEqual(f.notices, announced)
+  await f.runtime.tick()
+  assert.equal(f.restarts.length, 0, 'and none is tried again')
+  assert.deepEqual(f.notices, announced)
+})
+
+test('an automatic move cut short by a daemon restart is announced by the next daemon', async () => {
+  for (const automatic of [true, false]) {
+    const f = setup({ mode: 'auto' })
+    await f.runtime.switchAccount(f.session, 'second', { requestId: 'cut-short' })
+    const disk = structuredClone(f.state)
+    for (const journal of [disk.accountPools.switches.CMINE, ...Object.values(disk.accountPools.receipts)]) Object.assign(journal, { phase: 'restarting', automatic })
+    const next = setup({ mode: 'auto', initialState: disk, readRegistry: () => f.registry })
+    await next.runtime.recover()
+    assert.equal(next.state.accountPools.switches.CMINE.phase, 'interrupted')
+    // A chosen switch announced its own start, and its owner was told to check it.
+    assert.deepEqual(next.notices, automatic ? [{ channel: 'CMINE', notice: UNCERTAIN }] : [])
+    await next.runtime.recover()
+    assert.equal(next.notices.length, automatic ? 1 : 0)
+  }
+})
+
+test('an ordinary automatic move refused before it starts is logged once per cause, never announced', async () => {
+  const logs = []
+  let fresh = false
+  const f = setup({ mode: 'auto', log: (...args) => logs.push(args.join(' ')),
+    readQuota: async account => normalizeQuotaObservation({ provider: 'claude', observedAt: now, identity: { email: account.email, principalId: account.id },
+      quota: { five_hour: { utilization: account.key === 'primary' ? 89 : 10, resets_at: new Date(now + 3600000).toISOString() } } }),
+    // Input arrives between the monitor's check and the switch's own.
+    blockReason: () => { if (!fresh) return null; if (fresh === 'checked') return 'queued input'; fresh = 'checked'; return null } })
+  f.other.pid = null
+  await f.runtime.switchAccount(f.session, 'second', { requestId: 'prove-outward' })
+  await f.runtime.switchAccount(f.session, 'primary', { requestId: 'prove-return' })
+  f.notices.length = 0
+  for (let i = 0; i < 2; i++) { fresh = true; await f.runtime.tick() }
+  assert.equal(f.session.account, null, 'nothing moved')
+  assert.deepEqual(f.notices, [])
+  assert.deepEqual(logs.filter(line => line.startsWith('automatic move waiting')), ['automatic move waiting CMINE queued input'])
 })
 
 test('an unverified replacement cannot mint resume proof or receive input; exact reconciliation never restarts it', async () => {
@@ -558,9 +653,8 @@ test('an exhausted account hands over a session with an active coordinator (stan
   assert.equal(f.settled.length, 1)
   assert.equal(f.settled[0].journal, journal)
   assert.equal(f.settled[0].target.email, 'secondary@example.test')
-  // The session channel hears that the account moved, never which accounts.
-  assert.deepEqual(f.notices.map(n => n.notice), ['Account handover complete. ' +
-    'The previous account had reached its usage limit; team task `task-held` continues unchanged. Shell note.'])
+  // It worked, so the session channel hears nothing; the owner's copy is checked with the notices.
+  assert.deepEqual(f.notices, [])
 })
 
 test('an exhausted account hands over a running delegated task without failing, completing or releasing it', async () => {
@@ -704,7 +798,7 @@ test('a usage limit, not the reservation estimate, decides whether held work mov
   assert.equal(f.restarts.length, 0, 'held work stays while the account itself still has headroom')
 })
 
-test('a rejected usage-limit handover retries after 2 min and is announced once', async () => {
+test('a rejected usage-limit handover retries after 2 min and is announced at the third rejection', async () => {
   let time = now, idle = false
   const logs = []
   const f = await usageLimitFixture({ now: () => time, log: (...args) => logs.push(args),
@@ -717,16 +811,50 @@ test('a rejected usage-limit handover retries after 2 min and is announced once'
   holdTask(f)
   await f.runtime.tick()
   assert.equal(f.state.accountPools.switches.CMINE.phase, 'rejected')
-  assert.deepEqual(f.notices.map(n => n.notice), ["Account handover was rejected before teardown: Claude's usage-limit chooser did not close. " +
-    'The existing provider was not stopped. If it is still needed, SAB retries automatically in 2 min.'])
   time += 60000; await f.runtime.tick()
   assert.equal(f.state.accountPools.switches.CMINE.attempt, undefined, 'no attempt inside the window')
   time += 2 * 60000; await f.runtime.tick()
   assert.equal(f.state.accountPools.switches.CMINE.attempt, 2)
-  assert.equal(f.notices.length, 1, 'a repeated usage-limit rejection is logged, not announced')
-  assert.ok(logs.some(args => /rejected again/.test(args[0])))
-  idle = true; time += 5 * 60000; await f.runtime.tick()
+  assert.deepEqual(f.notices, [], 'a rejection that is tried again is logged, not announced')
+  assert.equal(logs.filter(args => args[0] === 'automatic handover rejected').length, 2)
+  time += 5 * 60000; await f.runtime.tick()
+  assert.equal(f.state.accountPools.switches.CMINE.attempt, 3)
+  assert.deepEqual(f.notices.map(n => n.notice), ["⚠️ SAB tried 3 times to move this session to another account and could not: Claude's usage-limit chooser did not close. " +
+    'Nothing was stopped. If the move is still needed, SAB tries again in 8 min.'])
+  idle = true; time += 9 * 60000; await f.runtime.tick()
   assert.equal(f.state.accountPools.switches.CMINE.phase, 'committed')
+  assert.equal(f.notices.length, 2, 'the channel that heard of the trouble hears that it ended')
+})
+
+test('a usage-limit pause reaches its channel only once it has lasted 5 min, once per pause and at most every half hour', async () => {
+  let time = now, spare = 99
+  const f = await usageLimitFixture({ now: () => time,
+    readQuota: async account => normalizeQuotaObservation({ provider: 'claude', observedAt: time, identity: { email: account.email, principalId: account.id },
+      quota: { five_hour: { utilization: account.key === 'primary' ? 99 : spare, resets_at: new Date(time + 6 * 3600000).toISOString() } } }) })
+  holdTask(f)
+  const pause = () => { f.session.usageLimitPause = { at: time, accountId: primaryId(f), since: time } }
+  const at = async minutes => { time = now + minutes * 60000; if (f.session.usageLimitPause) f.session.usageLimitPause.at = time; await f.runtime.tick() }
+  pause()
+  await at(4)
+  assert.deepEqual(f.notices, [], 'a handover usually ends it before this')
+  await at(5)
+  const text = "⏸️ Claude hit its account's usage limit. SAB paused this turn: it moves to an account with capacity, or resumes here once the limit resets."
+  assert.deepEqual(f.notices, [{ channel: 'CMINE', notice: text }])
+  for (const minutes of [6, 40, 90]) await at(minutes)
+  assert.equal(f.notices.length, 1, 'once per pause, however long it stands')
+  delete f.session.usageLimitPause; pause() // a new prompt hit the limit again
+  await at(96)
+  assert.equal(f.notices.length, 2)
+  delete f.session.usageLimitPause; time += 60000; pause()
+  await at(110)
+  assert.equal(f.notices.length, 2, 'not twice within half an hour')
+  await at(127)
+  assert.equal(f.notices.length, 3)
+  spare = 10
+  await at(140)
+  assert.equal(f.state.accountPools.switches.CMINE.phase, 'committed')
+  assert.match(f.notices.at(-1).notice, /^Account handover complete\. The previous account had reached its usage limit/,
+    'a channel that heard of the pause hears that it ended')
 })
 
 test('the usage-limit halt is durable across a daemon restart and ends when the channel is reconciled', async () => {

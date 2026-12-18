@@ -739,6 +739,14 @@ consent and account-switching paths. Remote flagless sessions default to
 `--dangerously-skip-permissions`; `--dsp` normalizes to that flag. `--chrome`
 is Claude-specific.
 
+Questions for approval reach Slack through the same Channel server. Claude
+reports nothing when one ends in the terminal, and the relay does not name its
+tool call. SAB therefore ties each card to the `PreToolUse` hook that precedes
+the question, and closes the card once that exact call has a result in the
+transcript of the agent that made it. A card whose call is unknown stays open
+until Slack answers it. The pane is no evidence here: the command menu and the
+transcript view cover a question that is still open.
+
 ### Codex
 
 Codex inbound text and interrupts use tmux. Hooks provide native IDs, turn
