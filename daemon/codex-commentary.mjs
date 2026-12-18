@@ -13,11 +13,12 @@ const validBootstrapEffort = value => value == null ||
 // `thread/started` is the App Server's typed native-session identity event.
 // SAB uses it only for exact pending automation or Slack launches when
 // a Codex release defers its configured SessionStart hook. Child threads are
-// deliberately excluded so subagents can never register bridge sessions.
+// deliberately excluded so subagents can never register bridge sessions, and
+// so is the ephemeral root thread in which Codex only titles a conversation.
 export function codexAutomationBootstrapFromAppServerMessage(message) {
   if (message?.method !== 'thread/started') return null
   const thread = message.params?.thread
-  if (!thread || thread.parentThreadId !== null || !validIdentity(thread.id) ||
+  if (!thread || thread.parentThreadId !== null || thread.ephemeral === true || !validIdentity(thread.id) ||
       !validBootstrapCwd(thread.cwd) || !validBootstrapEffort(thread.reasoningEffort) ||
       (thread.model != null && !validIdentity(thread.model))) return null
   return {

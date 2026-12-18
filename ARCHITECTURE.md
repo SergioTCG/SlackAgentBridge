@@ -963,8 +963,8 @@ and App Server events deduplicate there. Unrelated sessions, stopped records,
 cwd mismatches, replacement identities, and child threads cannot adopt it.
 
 Ordinary `/sab-new codex` launches use the same typed identity and fenced hook
-path. `codex-spawn-bootstrap.mjs` records the exact tmux, requested directory,
-and flags before spawning. A per-tmux reservation serializes competing native
+path. `codex-spawn-bootstrap.mjs` records the exact tmux, the real path of the
+requested directory, and flags before spawning. A per-tmux reservation serializes competing native
 thread identities; existing session/channel authority and process ancestry
 are rechecked before registration. Native hooks and App Server events share
 the normal channel/startup completion gates. These claims live only in the

@@ -39,6 +39,32 @@ test('ordinary Slack Codex spawn registers without waiting for a SessionStart ho
   assert.equal(hooks[0][3], '--sandbox=read-only')
 })
 
+const post = base => fetch(`${base}/codex/bootstrap?ppid=42&tmux=sab-new-one`, {
+  method: 'POST', headers: { 'content-type': 'application/json', 'x-ccs-provider': 'codex' }, body: JSON.stringify(bootstrap),
+})
+
+test('a Slack launch that changed while its process was checked reaches no hook', async () => {
+  await withServer({
+    lifecycle: { acceptCodexBootstrap: async () => 'ignore' },
+    spawns: {
+      async acceptCodexBootstrap(identity, tmux, accept) {
+        await accept({ flags: [], validate() { throw Object.assign(new Error('changed'), { status: 403 }) } })
+      },
+    },
+    resolveAgentPid: async value => Number(value), codexAppServerProcessPid: async value => value,
+    validProviderRootClaim: async () => true, acceptHook: async () => assert.fail('must not reach the hook'),
+  }, async base => assert.equal((await post(base)).status, 403))
+})
+
+test('only an event that no automation answers is offered to Slack launches', async () => {
+  for (const [answer, status] of [['accepted', 202], ['duplicate', 200], ['forbidden', 403], ['not_ready', 409]]) {
+    await withServer({
+      lifecycle: { acceptCodexBootstrap: async () => answer },
+      spawns: { acceptCodexBootstrap: async () => assert.fail(`offered although the automation said ${answer}`) },
+    }, async base => assert.equal((await post(base)).status, status))
+  }
+})
+
 async function withServer(dependencies, run) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')

@@ -1,7 +1,14 @@
+import fs from 'node:fs'
 import path from 'node:path'
 
 // Authority comes only from a launch requested by this daemon. A restart
 // deliberately drops pending claims; a thread event alone cannot adopt a chat.
+// Codex reports the real path of its folder: links followed, and each name in
+// the case it has on disk. A folder typed in Slack may differ in both.
+function realFolder(cwd) {
+  try { return fs.realpathSync.native(cwd) } catch { return path.resolve(cwd) }
+}
+
 export function createCodexSpawnBootstrap({ state, startupComplete, now = Date.now, ttlMs = 60_000 }) {
   const pending = new Map()
   const running = new Map()
@@ -21,16 +28,16 @@ export function createCodexSpawnBootstrap({ state, startupComplete, now = Date.n
     register(tmux, { cwd, flags, channel }) {
       for (const [key, record] of pending) if (now() >= record.expiresAt) pending.delete(key)
       if (pending.has(tmux) || pending.size >= 128) throw new Error('Too many pending Codex launches; wait for startup to finish.')
-      const record = { cwd: path.resolve(cwd), flags: [...flags], channel, expiresAt: now() + ttlMs, threadId: null, source: 'slack-app-server' }
+      const record = { cwd: realFolder(cwd), flags: [...flags], channel, expiresAt: now() + ttlMs, threadId: null, source: 'slack-app-server' }
       pending.set(tmux, record)
       return record
     },
+    // Whether the launch needs no notice: its terminal has a session with a
+    // channel, whichever thread or event registered it.
     registered(tmux) {
-      const record = pending.get(tmux)
-      return Boolean(record && Object.values(state.sessions || {}).some(session =>
-        session.provider === 'codex' && session.tmux === tmux && session.cwd === record.cwd &&
-        (!record.threadId || session.id === record.threadId) && session.channel &&
-        state.channels?.[session.channel] === session.id && startupComplete(session)))
+      return Object.values(state.sessions || {}).some(session =>
+        session.provider === 'codex' && session.tmux === tmux && session.channel &&
+        state.channels?.[session.channel] === session.id && startupComplete(session))
     },
     forget(tmux) { const record = pending.get(tmux); pending.delete(tmux); return record },
     async acceptCodexBootstrap(bootstrap, tmux, accept) {
