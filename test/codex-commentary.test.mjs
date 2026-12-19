@@ -38,6 +38,13 @@ test('only a root Codex thread/started notification is an automation bootstrap i
   assert.equal(codexAutomationBootstrapFromAppServerMessage({
     ...message, params: { thread: { ...message.params.thread, reasoningEffort: 'extreme' } },
   }), null)
+  // Codex 0.179 titles a new conversation in a second root thread.
+  assert.equal(codexAutomationBootstrapFromAppServerMessage({
+    ...message, params: { thread: { ...message.params.thread, ephemeral: true, threadSource: 'thread_title' } },
+  }), null)
+  assert.ok(codexAutomationBootstrapFromAppServerMessage({
+    ...message, params: { thread: { ...message.params.thread, ephemeral: false, threadSource: 'user' } },
+  }))
 })
 
 const completed = item => ({

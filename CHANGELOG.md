@@ -87,6 +87,12 @@ Notable changes to this project. Format based on
     call has a result in Claude's transcript. A question that is still open
     keeps its card, also while another screen covers it in the terminal.
   - A card posted before this version still needs a button.
+- `/sab-new codex` now creates its private session channel when Codex defers
+  its `SessionStart` hook. The root App Server event is accepted only for the
+  exact Slack-requested process, directory and terminal, through the normal
+  channel deduplication path. The directory may be typed through a link or in
+  another case. Conflicting, expired and unrelated identities
+  cannot register. Startup that remains incomplete is reported after 60 seconds.
 
 ## [2.6.0] — 2026-12-04
 

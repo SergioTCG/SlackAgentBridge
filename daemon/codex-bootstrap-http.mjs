@@ -29,6 +29,7 @@ async function readBootstrap(req) {
 
 export async function handleCodexBootstrapHttp(req, res, url, {
   lifecycle,
+  spawns,
   resolveAgentPid,
   codexAppServerProcessPid,
   validProviderRootClaim,
@@ -45,28 +46,31 @@ export async function handleCodexBootstrapHttp(req, res, url, {
   try {
     const bootstrap = await readBootstrap(req)
     const tmux = url.searchParams.get('tmux') || ''
-    const disposition = await lifecycle.acceptCodexBootstrap(bootstrap, tmux, async record => {
+    const accept = async record => {
       const reportedPid = await resolveAgentPid(url.searchParams.get('ppid'), 'codex')
       const pid = await codexAppServerProcessPid(reportedPid, { execFile })
       if (!(pid && await validProviderRootClaim(pid, tmux, 'codex'))) {
         throw Object.assign(new Error('identity mismatch'), { status: 403 })
       }
+      record.validate?.()
       await acceptHook({
         hook_event_name: 'SessionStart',
         session_id: bootstrap.threadId,
         cwd: bootstrap.cwd,
         model: bootstrap.model,
         effort: bootstrap.effort,
-        source: 'automation-app-server',
+        source: record.source || 'automation-app-server',
       }, pid, tmux, record.flags.join(' '), null, 'codex')
-    })
+    }
+    let disposition = await lifecycle.acceptCodexBootstrap(bootstrap, tmux, accept)
+    if (disposition === 'ignore' && spawns) disposition = await spawns.acceptCodexBootstrap(bootstrap, tmux, accept)
     if (disposition === 'ignore') { res.writeHead(204); res.end(); return true }
     if (disposition === 'forbidden') { res.writeHead(403); res.end('identity mismatch'); return true }
-    if (disposition === 'not_ready') { res.writeHead(409); res.end('automation correlation not ready'); return true }
+    if (disposition === 'not_ready') { res.writeHead(409); res.end('session correlation not ready'); return true }
     res.writeHead(disposition === 'accepted' ? 202 : 200)
     res.end(disposition)
   } catch (error) {
-    log('Codex automation bootstrap failed', String(error?.message || error))
+    log('Codex bootstrap failed', String(error?.message || error))
     res.writeHead(error?.status || 503)
     res.end(error?.status === 403 ? 'identity mismatch' : error?.status === 400 ? 'invalid bootstrap' : 'bootstrap unavailable')
   }

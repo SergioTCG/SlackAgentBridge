@@ -95,7 +95,8 @@ generated MCP configuration. Do not print secrets during diagnostics.
 - Claude inbound messages use its MCP Channel server; hooks mirror lifecycle and
   outbound content. Preserve the channel consent and account-switching paths.
 - Codex inbound messages use tmux; lifecycle hooks normally provide native
-  identity and permission decisions. For an exact pending automation only, a
+  identity and permission decisions. For an exact pending automation or a fresh
+  Codex launch requested by the current daemon's Slack command handler, a
   validated root App Server `thread/started` event may supply the deferred
   SessionStart identity after cwd, tmux, and provider-process checks. A
   transparent loopback App Server proxy may otherwise relay only
@@ -104,8 +105,9 @@ generated MCP configuration. Do not print secrets during diagnostics.
   `turn/completed`. The final is an exact-turn fallback for Codex releases that
   omit `Stop`; it shares the Stop path's durable deduplication and must not take
   over lifecycle/input control or emit tools, output, diffs, plans, reasoning,
-  or deltas. The automation identity exception must not register ordinary or
-  child threads and must enter the normal SessionStart dedupe path. Preserve
+  or deltas. This exception must not register unrelated or child threads and
+  must enter the normal SessionStart dedupe path. Slack launch claims expire
+  after 60 seconds and are not recovered after a daemon restart. Preserve
   direct-TUI fallback. Never parse Codex transcript JSONL
   directly; usage telemetry may enter only through `ccusage`'s public JSON
   adapter.

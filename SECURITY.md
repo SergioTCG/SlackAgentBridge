@@ -228,9 +228,12 @@ accounts, and the Mac user running the daemon.
   unchanged to the TUI but submits only completed `agentMessage` commentary,
   one `final_answer` after its exact successful `turn/completed`, and a typed
   root `thread/started` identity to port `8877`. That identity can bootstrap
-  only an exact pending automation after cwd, tmux, provider-root ancestry, and
-  lifecycle checks; child threads, ordinary sessions, and stopped or rebound
-  automations are no-ops or fail closed.
+  only an exact pending automation or a Codex launch requested by this daemon's
+  Slack command handler after cwd, tmux, provider-root ancestry, and lifecycle
+  checks. Slack claims expire after 60 seconds, disappear on daemon restart,
+  and serialize conflicting thread identities before any registration await.
+  Child threads, unrelated sessions, and stopped or rebound automations are
+  no-ops or fail closed. Native hooks and proxy events share startup deduplication.
   Stop and App Server completion share one durable native-turn claim, so a late
   hook cannot duplicate the final. The daemon independently
   canonicalizes a retained npm App Server launcher only to its direct matching
