@@ -66,7 +66,7 @@ import {
   normalizeManagedPolicy, parseManagedRunCommand, sanitizeManagedSnapshot, sanitizeRoutingSnapshot,
 } from '../pi/managed-core.mjs'
 import {
-  CLAUDE_FAILURE_DEDUPE_MS, claudeBackgroundShellCommand, claudePollerDecision, claudeUsageLimitSurface,
+  CLAUDE_FAILURE_DEDUPE_MS, claudeBackgroundShellCommand, claudePollerDecision, claudeStartupQuestion, claudeTrustQuestion, claudeUsageLimitSurface,
   dismissClaudeUsageLimitMenu, prepareClaudeTerminalDelivery, resetClaudePollerEvidence, usageLimitResumeInput,
 } from './claude-terminal.mjs'
 import {
@@ -266,12 +266,13 @@ async function probeClaudeLaunch(account) {
       if (!blocker && targetStartupState('claude', pane) === 'ready' && /⏵⏵\s*bypass permissions on/i.test(pane)) return { ok: true }
       // Trust the probe's own folder as claude-consent.sh does: Enter once, and
       // only on a visibly selected "Yes", never a guess.
-      if (!trusted && /you created or one you trust/.test(pane)) {
-        if (/^[ \t]*(?:❯|>)[ \t]*Yes, I trust this folder/m.test(pane)) {
+      const trust = trusted ? null : claudeTrustQuestion(pane)
+      if (trust) {
+        if (trust === 'yes') {
           await execFile('tmux', ['send-keys', '-t', name, 'Enter']).catch(() => {})
           trusted = true
           await sleep(1000)
-        } else if (/^[ \t]*(?:❯|>)[ \t]*No, exit/m.test(pane)) await execFile('tmux', ['send-keys', '-t', name, 'Down']).catch(() => {})
+        } else if (trust === 'no') await execFile('tmux', ['send-keys', '-t', name, 'Down']).catch(() => {})
         else if (++trustLooks >= 10) return { ok: false, reason: 'trust' }
         continue
       }
@@ -3327,10 +3328,12 @@ async function resurrect(session, text, { quiet = false } = {}) {
           removeClaudeStartupStatus(startupStatusPath)
           return
         } catch (error) {
-          lastResumeError = error
           up = false
+          // The terminal is removed below, so name what it was waiting at now.
+          const question = claudeStartupQuestion(await tmuxCapture(tmuxName).catch(() => ''))
+          lastResumeError = question ? new Error(`${error?.message || error}; it was waiting at its question “${question}”`) : error
           log('Claude resume readiness failed', session.id.slice(0, 8), tmuxName,
-            String(error?.message || error))
+            String(lastResumeError?.message || lastResumeError))
           abandonResumeTmux(tmuxName)
           await tmuxKill(tmuxName).catch(() => {})
           removeClaudeStartupStatus(startupStatusPath)
@@ -7653,8 +7656,8 @@ function accountWaitingText(reason) {
     : kind === 'launch-check' ? `the target login ${detail === 'running' ? 'is being checked now' : detail === 'pending' || detail === 'stale' ? 'is still to be checked'
       : detail === 'manual-only' ? 'is a legacy token, which SAB never moves sessions to by itself'
         : detail === 'no-start-yet' ? 'has had no session start on it yet' : `fails its launch check (${detail})`}`
-      : kind === 'halted' ? 'usage-limit moves are halted by an uncertain handover elsewhere'
-        : kind === 'interrupted' ? 'an earlier handover here ended uncertain'
+      : kind === 'halted' ? `usage-limit moves are halted, because the move in <#${detail}> ended uncertain; choose an account there with \`/sab-account\` to settle it`
+        : kind === 'interrupted' ? 'an earlier handover here ended uncertain; choose an account to settle it'
           : detail || kind.replace(/_/g, ' ')
 }
 

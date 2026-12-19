@@ -176,6 +176,13 @@ test('the limit banner lifts a stale Claude poller\'s busy hold and marks the pa
   assert.equal(await markSessionLimitPause(session, 'account'), true)
   assert.equal(session.usageLimitPause.accountId, 'account')
   delete session.usageLimitPause
+  // The same hold when a background command reported after the limit's notice,
+  // in a session whose status area lists its agents.
+  pane = ["  ⎿  You've hit your weekly limit · resets 8am", '', '⏺ Background command "Run the long tests" failed with exit code 1', '', IDLE_PANE,
+    '', '  ⏺ main', '  ◯ fork  waiting on 2 shells'].join('\n')
+  assert.equal(await usageLimitBlockReason(session, maintenance), null)
+  assert.equal(await markSessionLimitPause(session, 'account'), true)
+  delete session.usageLimitPause
   pane = IDLE_PANE
   assert.equal(await usageLimitBlockReason(session, maintenance), 'turn in progress', 'without the banner the poller still holds it')
   assert.equal(await markSessionLimitPause(session, 'account'), false)

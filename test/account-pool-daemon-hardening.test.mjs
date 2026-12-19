@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { claudeUsageLimitSurface } from '../daemon/claude-terminal.mjs'
+import { claudeTrustQuestion, claudeUsageLimitSurface } from '../daemon/claude-terminal.mjs'
 import { holdsUsageLimitWork } from '../daemon/session-update.mjs'
 import { accountCredentialReference } from '../daemon/account-profiles.mjs'
 import { targetStartupState } from '../daemon/providers.mjs'
@@ -167,7 +167,7 @@ function probe({ panes, profileLeased = false, ref = 'profile' }) {
   const source = between('const CLAUDE_LAUNCH_BLOCKERS = [', '// The account the Mac\'s own Claude login')
   const calls = [], configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-probe-'))
   let index = 0
-  const deps = { accountCredentialReference, targetStartupState, fs, path, os, crypto, CONFIG_DIR: configDir,
+  const deps = { accountCredentialReference, claudeTrustQuestion, targetStartupState, fs, path, os, crypto, CONFIG_DIR: configDir,
     claudeProfileHome: (dir, profile) => { if (profileLeased) throw new Error('account_profile_busy'); return `/profiles/${profile}` },
     seedClaudeFirstRunState: () => calls.push(['seed']), claudeNativeConfigFile: () => '/native/.claude.json',
     sleep: async () => {},
@@ -220,6 +220,16 @@ test('the hidden launch answers folder trust only on a visibly selected Yes, and
   }
   const stuck = probe({ panes: ['loading'] })
   try { assert.deepEqual(await stuck.run(), { ok: false, reason: 'timeout' }) } finally { stuck.cleanup() }
+})
+
+test('the hidden launch also answers the trust question as Claude Code 2.1.353 words it', async () => {
+  const ask = selected => ['────────────', ' Trust this folder?', '', ' /x/login-probe', '', ` ${selected === 'no' ? '❯' : ' '} No, exit`,
+    ` ${selected === 'yes' ? '❯' : ' '} Yes, I trust this folder`, '', ' enter to confirm · esc to cancel'].join('\n')
+  const asked = probe({ panes: [ask('no'), ask('yes'), IDLE_PANE] })
+  try {
+    assert.deepEqual(await asked.run(), { ok: true })
+    assert.deepEqual(asked.calls.filter(call => call[1] === 'send-keys').map(call => call.at(-1)), ['Down', 'Enter'])
+  } finally { asked.cleanup() }
 })
 
 test('a profile held by a renewal or sign-in is skipped, never launched', async () => {
@@ -275,6 +285,9 @@ test('/sab-account words the wait reasons and refusals plainly', () => {
   assert.equal(launch('manual-only'), 'legacy token, never moved to automatically')
   assert.equal(launch('terms'), 'check failed (terms)')
   assert.equal(text.accountWaitingText('blocked:question awaiting an answer'), 'question awaiting an answer')
+  assert.equal(text.accountWaitingText('halted:CSTOPPED'),
+    'usage-limit moves are halted, because the move in <#CSTOPPED> ended uncertain; choose an account there with `/sab-account` to settle it')
+  assert.equal(text.accountWaitingText('interrupted'), 'an earlier handover here ended uncertain; choose an account to settle it')
   assert.match(text.accountSwitchBlockedNotice({ blockReason: 'turn in progress' }), /^❌ Can't switch accounts right now: turn in progress\. Nothing was changed\./)
 })
 
@@ -321,7 +334,7 @@ test('a terminal is removed even when creating it failed', async () => {
   const failing = probe({ panes: [IDLE_PANE] })
   try {
     const source = between('const CLAUDE_LAUNCH_BLOCKERS = [', "// The account the Mac's own Claude login")
-    const deps = { accountCredentialReference, targetStartupState, fs, path, os, crypto, CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'sab-probe-')),
+    const deps = { accountCredentialReference, claudeTrustQuestion, targetStartupState, fs, path, os, crypto, CONFIG_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'sab-probe-')),
       claudeProfileHome: (dir, profile) => `/profiles/${profile}`, seedClaudeFirstRunState: () => {}, claudeNativeConfigFile: () => '/n', sleep: async () => {},
       execFile: async (command, args) => { calls.push(args[0]); if (args[0] === 'new-session') throw new Error('timed out after creating it'); return { stdout: '' } } }
     const result = await new AsyncFunction('deps', `const { ${Object.keys(deps).join(', ')} } = deps\n${source}\nreturn probeClaudeLaunch(deps.account)`)(
