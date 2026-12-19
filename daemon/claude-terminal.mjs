@@ -83,6 +83,34 @@ export function prepareClaudeTerminalDelivery(text, previousFailure = null, now 
   return { text: batch.text, suppress, failure }
 }
 
+// Claude asks whether it may trust a folder before it starts there, once per
+// login. Claude Code 2.1.353 reworded the question. Both wordings count, and a
+// question about more than the folder or its repository does not. The answer is
+// the visibly selected row: 'yes', 'no', or 'unknown' when neither is. Keep in
+// step with scripts/claude-consent.sh, which answers it for a real session.
+const TRUST_QUESTION = /you created or one you trust|^[ \t]*Trust this (?:folder|repository)\?[ \t]*$/m
+
+export function claudeTrustQuestion(pane) {
+  const text = String(pane || '')
+  if (!TRUST_QUESTION.test(text)) return null
+  if (/^[ \t]*(?:❯|>)[ \t]*Yes, I trust this (?:folder|repository)/m.test(text)) return 'yes'
+  return /^[ \t]*(?:❯|>)[ \t]*No, exit/m.test(text) ? 'no' : 'unknown'
+}
+
+// The title of the dialog a starting Claude waits at, to name it in the log and
+// to the owner. Only a screen that ends in Claude's own confirm footer counts,
+// and only the first row under the rule that opens the dialog: whatever stands
+// above that rule may be conversation text.
+const DIALOG_RULE = /^\s*[─▔]{8,}\s*$/
+
+export function claudeStartupQuestion(pane) {
+  const rows = String(pane || '').split('\n').filter(row => row.trim())
+  if (!/^\s*enter to confirm\b/i.test(rows.at(-1) || '')) return null
+  const rule = rows.findLastIndex(row => DIALOG_RULE.test(row))
+  const title = rule < 0 ? '' : clean(rows[rule + 1])
+  return title && rule + 1 < rows.length - 1 ? title.slice(0, 80) : null
+}
+
 // Claude ends a turn at a usage limit with "You've hit your … limit" and, when
 // it can sell extra usage, a chooser whose last option buys credits on the
 // exhausted account. Report that surface only while the notice is the latest

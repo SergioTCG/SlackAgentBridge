@@ -49,6 +49,15 @@ Notable changes to this project. Format based on
     sets the variable keeps their own value.
   - A session already waiting at the question needs that one answer. Its next
     launch resumes without asking.
+- A Claude session starts again in a folder its login has not used yet. Claude
+  Code 2.1.353 reworded its question about trusting a folder, and SAB no longer
+  recognised it, so it pressed no key. A new project started from Slack never
+  got its channel. A session moved to another account did not start there, and
+  that uncertain move halted every other usage-limit move.
+  - SAB answers both wordings, also the one for a repository or a worktree. A
+    question that includes more, such as a whole home folder, is left for you.
+  - When Claude stops at a question SAB does not answer, the notice in the
+    channel and `daemon.log` now name that question.
 - An approval card closes by itself when its question was answered or cancelled
   in the terminal. Claude Code relays the question to Slack but does not report
   that it ended, so the card stayed open and the session still counted as
