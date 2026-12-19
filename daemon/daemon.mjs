@@ -73,6 +73,7 @@ import {
   claudeAssistantTextSinceOffset, notePeerMessageRecords, staleTeamTurnTranscriptPrefixBytes, teamTurnAssistantTranscript,
 } from './claude-transcript.mjs'
 import { createPermissionWatch } from './claude-permission.mjs'
+import { duePermissionReminders, permissionReminderText } from './permission-reminder.mjs'
 import {
   nextStructuredQuestion, questionBlocks, questionFormFromPane, questionFormMatches, questionFormsFromHook,
 } from './claude-question.mjs'
@@ -3013,6 +3014,28 @@ const permissionWatch = createPermissionWatch({
 })
 setInterval(() => permissionWatch.sweep().catch(error =>
   log('permission sweep failed', String(error?.message || error))), 3000).unref?.()
+// A question open for an hour gets one reminder: see permission-reminder.mjs.
+async function remindWaitingPermissions(now = Date.now()) {
+  const due = duePermissionReminders(state.perms, now)
+  if (!due.size) return
+  // Recorded before anything is awaited, so no reminder is posted twice, not
+  // by an overlapping sweep and not after a failed post.
+  for (const waiting of due.values()) for (const { request } of waiting) request.remindedAt = now
+  saveState(state)
+  for (const [channel, waiting] of due) {
+    const links = await Promise.all(waiting.map(({ request }) =>
+      web.chat.getPermalink({ channel, message_ts: request.ts }).then(result => result?.permalink || null, () => null)))
+    // A question answered meanwhile needs no reminder.
+    const open = waiting.map((question, n) => ({ ...question, link: links[n] }))
+      .filter(({ rid, request }) => state.perms[rid] === request)
+    if (!open.length) continue
+    await post(channel, permissionReminderText(open)).then(
+      () => log('permission reminder', channel, open.map(({ rid }) => rid).join(' ')),
+      error => log('permission reminder failed', channel, String(error?.data?.error || error?.message || error)))
+  }
+}
+setInterval(() => remindWaitingPermissions().catch(error =>
+  log('permission reminder sweep failed', String(error?.message || error))), 60_000).unref?.()
 function clearPermissionsForPid(pid, reason = 'session ended') {
   if (!pid) return 0
   let cleared = 0

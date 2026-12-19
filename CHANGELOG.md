@@ -6,6 +6,13 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Added
+
+- A question for approval that is still open after an hour gets one reminder in
+  its channel, with a link to its card. A card is one message among many, and a
+  question asked at night could wait unseen for hours while SAB held the
+  session's team tasks and account moves back.
+
 ### Changed
 
 - An automatic account move that works no longer posts in the session's
