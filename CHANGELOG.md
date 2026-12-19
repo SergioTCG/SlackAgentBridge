@@ -58,6 +58,11 @@ Notable changes to this project. Format based on
     question that includes more, such as a whole home folder, is left for you.
   - When Claude stops at a question SAB does not answer, the notice in the
     channel and `daemon.log` now name that question.
+- A Claude session that stopped at its usage limit can be moved while its
+  background work reports. A finished background command, a monitor event or
+  the list of agents under the input box was read as a new answer. The session
+  then counted as "turn in progress", and neither SAB nor `/sab-account` could
+  move it.
 - An approval card closes by itself when its question was answered or cancelled
   in the terminal. Claude Code relays the question to Slack but does not report
   that it ended, so the card stayed open and the session still counted as

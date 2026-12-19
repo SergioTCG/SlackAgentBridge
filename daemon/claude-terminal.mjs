@@ -122,6 +122,12 @@ const USAGE_LIMIT_NOTICE = /^\s*⎿\s+.*?\b(?:You['’]ve hit your (?:[\w-]+ )*l
 const USAGE_LIMIT_MENU_OPTION = /^\s*(?:❯\s*)?1\.\s+Stop and wait for (?:the )?limit to reset\s*$/i
 const USAGE_LIMIT_MENU_FOOTER = /^\s*Enter to confirm\s*·\s*Esc to cancel\s*$/i
 const CLAUDE_SPINNER = /[A-Za-z][A-Za-z ]*…\s*\(.*?\)/
+// Claude prints a row of its own when background work ends or reports, with the
+// same `⏺` as an answer. At a usage limit no answer follows it, so the limit
+// still describes the turn. A turn it did start shows a spinner, at first
+// without the elapsed time in parentheses.
+const BACKGROUND_NOTICE = /^\s*⏺\s+(?:(?:Background command|Monitor event:|Monitor|Agent) "|Background shell command didn['’]t finish\b|\d+ background shell command tasks didn['’]t finish\b|No completion record was found for this background shell command\b)/
+const STARTING_SPINNER = /^\s*[·✢✳✶✻✽*]\s+[A-Za-z][A-Za-z' -]*…/
 
 // Claude Code 2.1.318 instead ends the turn with a "⚠ … limit reached" banner
 // in the status area under the input box, and no notice row. A reply prints
@@ -143,18 +149,28 @@ function claudeUsageLimitBanner(lines) {
   return lines.slice(output + 1).some(line => CLAUDE_SPINNER.test(line)) ? null : 'ended'
 }
 
+// The rule that closes the input box ends the conversation. Below it is
+// Claude's status area, whose list of running agents marks one with `⏺` too.
+function aboveStatusArea(lines) {
+  const prompt = lines.findLastIndex(line => /^\s*❯/.test(line))
+  const next = prompt < 0 ? -1 : lines.findIndex((line, index) => index > prompt && line.trim())
+  return next > 0 && INPUT_BOX_RULE.test(lines[next]) ? lines.slice(0, next) : lines
+}
+
 export function claudeUsageLimitSurface(pane) {
   const lines = String(pane || '').split('\n')
   let notice = -1
   for (let i = lines.length - 1; i >= 0 && notice < 0; i--) if (USAGE_LIMIT_NOTICE.test(lines[i])) notice = i
   if (notice < 0) return claudeUsageLimitBanner(lines)
-  const later = lines.slice(notice + 1)
+  const later = aboveStatusArea(lines).slice(notice + 1)
   const option = later.findIndex(line => USAGE_LIMIT_MENU_OPTION.test(line))
   const menu = option >= 0 && later.slice(option + 1).some(line => USAGE_LIMIT_MENU_FOOTER.test(line))
   // Newer output, a newer or typed prompt, or a live spinner means the limit
   // no longer describes the current turn. The chooser's own cursor row is not
   // a prompt. A banner below may still show a newer limit.
-  if (later.some(line => /^\s*⏺/.test(line) || CLAUDE_SPINNER.test(line) ||
+  const reported = later.findIndex(line => BACKGROUND_NOTICE.test(line))
+  if (reported >= 0 && later.slice(reported + 1).some(line => STARTING_SPINNER.test(line))) return claudeUsageLimitBanner(lines)
+  if (later.some(line => /^\s*⏺/.test(line) && !BACKGROUND_NOTICE.test(line) || CLAUDE_SPINNER.test(line) ||
       /^\s*[>❯]\s*\S/.test(line) && !(menu && /^\s*❯\s*\d\.\s/.test(line)))) return claudeUsageLimitBanner(lines)
   return menu ? 'menu' : 'ended'
 }

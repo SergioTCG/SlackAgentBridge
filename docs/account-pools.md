@@ -545,9 +545,10 @@ the protections that exist for the held work itself:
   delegated task;
 - the ownership of a fully set-up automation;
 - the turn the limit ended. Claude can leave a poller that never saw a spinner,
-  but the pane shows the limit notice as its latest output. Claude Code 2.1.318
-  shows a `⚠ … limit reached` banner under the input box instead, which counts
-  while the box is empty and no turn is running.
+  but the pane shows the limit notice as its latest output. A row that only
+  reports background work, and the list of agents under the input box, are not
+  newer output. Claude Code 2.1.318 shows a `⚠ … limit reached` banner under the
+  input box instead, which counts while the box is empty and no turn is running.
 
 The account must be exhausted by its own measured usage. The reservation
 estimate for other sessions never moves held work. It hands the session over
