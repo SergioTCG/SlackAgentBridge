@@ -285,6 +285,9 @@ test('/sab-account words the wait reasons and refusals plainly', () => {
   assert.equal(launch('manual-only'), 'legacy token, never moved to automatically')
   assert.equal(launch('terms'), 'check failed (terms)')
   assert.equal(text.accountWaitingText('blocked:question awaiting an answer'), 'question awaiting an answer')
+  assert.equal(text.accountWaitingText('halted:CSTOPPED'),
+    'usage-limit moves are halted, because the move in <#CSTOPPED> ended uncertain; choose an account there with `/sab-account` to settle it')
+  assert.equal(text.accountWaitingText('interrupted'), 'an earlier handover here ended uncertain; choose an account to settle it')
   assert.match(text.accountSwitchBlockedNotice({ blockReason: 'turn in progress' }), /^❌ Can't switch accounts right now: turn in progress\. Nothing was changed\./)
 })
 

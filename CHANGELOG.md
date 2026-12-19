@@ -68,6 +68,9 @@ Notable changes to this project. Format based on
   subfolder, the automation used to fail with "a different working directory",
   and the session could no longer change accounts. A record that failed this
   way is restored when the daemon starts.
+- The notices about a move with an uncertain outcome name the step that works:
+  choose an account for that session with `/sab-account`. They used to ask for
+  a reconcile, which is refused when the new terminal is gone.
 - An approval card closes by itself when its question was answered or cancelled
   in the terminal. Claude Code relays the question to Slack but does not report
   that it ended, so the card stayed open and the session still counted as

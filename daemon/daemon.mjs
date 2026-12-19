@@ -7656,8 +7656,8 @@ function accountWaitingText(reason) {
     : kind === 'launch-check' ? `the target login ${detail === 'running' ? 'is being checked now' : detail === 'pending' || detail === 'stale' ? 'is still to be checked'
       : detail === 'manual-only' ? 'is a legacy token, which SAB never moves sessions to by itself'
         : detail === 'no-start-yet' ? 'has had no session start on it yet' : `fails its launch check (${detail})`}`
-      : kind === 'halted' ? 'usage-limit moves are halted by an uncertain handover elsewhere'
-        : kind === 'interrupted' ? 'an earlier handover here ended uncertain'
+      : kind === 'halted' ? `usage-limit moves are halted, because the move in <#${detail}> ended uncertain; choose an account there with \`/sab-account\` to settle it`
+        : kind === 'interrupted' ? 'an earlier handover here ended uncertain; choose an account to settle it'
           : detail || kind.replace(/_/g, ' ')
 }
 

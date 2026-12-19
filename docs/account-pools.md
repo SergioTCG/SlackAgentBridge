@@ -349,7 +349,7 @@ trouble:
 - the move was rejected three times in a row, once per run of rejections. The
   earlier ones are logged and retried;
 - SAB could not confirm that the session resumed, also when a daemon restart
-  cut the move short. Check `/sab-status`, then reconcile it;
+  cut the move short. Choose an account for it with `/sab-account`;
 - the provider did not start again, as for any resume;
 - a turn paused at a usage limit is still paused after 5 minutes, at most once
   every half hour.
@@ -602,8 +602,11 @@ return, a drain or a manual switch waits until the task is idle or reported.
 - **Uncertain outcome.** A handover that ends uncertain halts further usage-limit
   handovers until that channel is reconciled, so a systematic failure strands
   one session, not all. The halt is read from the journal, so it survives a
-  daemon restart. A handover rejected before teardown retries after 2 minutes,
-  doubling up to 15, and is announced at the third rejection in a row.
+  daemon restart. Choosing an account for that session with `/sab-account` also
+  ends it: a live session is switched once more, and one whose terminal is gone
+  starts on that account at the next message. A handover rejected before
+  teardown retries after 2 minutes, doubling up to 15, and is announced at the
+  third rejection in a row.
 
 - **Resume in place.** When no other account had capacity, a paused turn stays
   paused until its own account has measured capacity again. The monitor then
