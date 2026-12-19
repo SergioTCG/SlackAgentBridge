@@ -56,6 +56,12 @@ Notable changes to this project. Format based on
     sets the variable keeps their own value.
   - A session already waiting at the question needs that one answer. Its next
     launch resumes without asking.
+- A restart of the daemon no longer fails the tasks of workers that are still at
+  work. After a start, SAB looks at every session again, and fails a running
+  task whose worker shows no live turn within 15 seconds. A turn that ended
+  during that look set the check off early. With many sessions on a busy Mac,
+  workers that had not been looked at yet lost their task. The check now waits
+  until every session has been looked at.
 - A Claude session starts again in a folder its login has not used yet. Claude
   Code 2.1.353 reworded its question about trusting a folder, and SAB no longer
   recognised it, so it pressed no key. A new project started from Slack never

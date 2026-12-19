@@ -625,7 +625,9 @@ Pi restart adoption never treats its persisted turn-start timestamp as current
 liveness. SAB restores Pi polling and delegated-task proof only after a new
 native extension status/start event from the exact re-adopted process. If that
 proof does not arrive within the recovery grace period, the historical task and
-all of its stale poller/input fences are released without replay.
+all of its stale poller/input fences are released without replay. For every
+provider, that period starts when boot has looked at all sessions again. Until
+then no sweep judges or dispatches a team task, also when a turn ends meanwhile.
 
 The process claim also requires the provider to be the root provider process
 under the SAB tmux pane. Nested utilities such as `codex review` inherit the
