@@ -63,6 +63,11 @@ Notable changes to this project. Format based on
   the list of agents under the input box was read as a new answer. The session
   then counted as "turn in progress", and neither SAB nor `/sab-account` could
   move it.
+- An automation keeps its session when Claude continues the conversation under
+  a new session ID, as a copy to another account does. If the agent worked in a
+  subfolder, the automation used to fail with "a different working directory",
+  and the session could no longer change accounts. A record that failed this
+  way is restored when the daemon starts.
 - An approval card closes by itself when its question was answered or cancelled
   in the terminal. Claude Code relays the question to Slack but does not report
   that it ended, so the card stayed open and the session still counted as

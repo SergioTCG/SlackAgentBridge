@@ -610,8 +610,11 @@ export function createAutomationLifecycle({
     if (!record) return false
     // A session's cwd follows its agent's working folder, so only the first
     // correlation proves the launch directory. A record already bound to this
-    // exact session is being re-observed, for example at daemon recovery.
-    const rebound = Boolean(record.sessionId) && record.sessionId === session.id
+    // exact session is being re-observed, for example at daemon recovery. So is
+    // one whose conversation went on under a new native ID in the automation's
+    // own terminal and channel, as Claude's copy to another account does.
+    const rebound = Boolean(record.sessionId) &&
+      (record.sessionId === session.id || Boolean(record.channelId) && record.channelId === session.channel)
     if (!rebound && path.resolve(session.cwd || record.cwd) !== record.cwd) {
       setFailure(record, 'session_cwd_mismatch', 'The tmux session registered from a different working directory.', 'Stop the automation and investigate the launcher before retrying.')
       return false
