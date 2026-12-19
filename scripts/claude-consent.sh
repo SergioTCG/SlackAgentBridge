@@ -10,11 +10,16 @@ channel_done=0
 while [ "$(date +%s)" -lt "$deadline" ]; do
   tmux has-session -t "$TN" 2>/dev/null || exit 0
   pane="$(tmux capture-pane -t "$TN" -p 2>/dev/null)"
-  if [ "$trust_done" -eq 0 ] && printf '%s' "$pane" | grep -q "you created or one you trust"; then
+  # Claude 2.1.353 reworded this question to "Trust this folder?" or, inside a
+  # repository, "Trust this repository?". A question about more than that, such
+  # as a whole home folder, has another title and waits for a human. Keep both
+  # wordings in step with claudeTrustQuestion in daemon/claude-terminal.mjs.
+  if [ "$trust_done" -eq 0 ] && printf '%s\n' "$pane" |
+      grep -Eq 'you created or one you trust|^[[:space:]]*Trust this (folder|repository)\?[[:space:]]*$'; then
     # Claude 2.1.258 changed the trust screen's initial selection to
     # "No, exit". Never press Enter until the affirmative row is visibly
     # selected: a detached session otherwise exits before SessionStart.
-    if printf '%s\n' "$pane" | grep -Eq '^[[:space:]]*(❯|>)[[:space:]]*Yes, I trust this folder'; then
+    if printf '%s\n' "$pane" | grep -Eq '^[[:space:]]*(❯|>)[[:space:]]*Yes, I trust this (folder|repository)'; then
       tmux send-keys -t "$TN" Enter; trust_done=1; sleep 1; continue
     fi
     if printf '%s\n' "$pane" | grep -Eq '^[[:space:]]*(❯|>)[[:space:]]*No, exit'; then

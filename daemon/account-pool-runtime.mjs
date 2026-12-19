@@ -86,7 +86,7 @@ export function waitingNotice({ kind, source, target, items, nextCapacityAt }) {
       `but SAB has not confirmed that its login starts: ${waitingReasonText(items[0].reason)}.`
   }
   if (kind === 'halted') return `⚠️ Usage-limit moves are halted, so ${sessions} on *${source.email}* wait: a handover ended uncertain in ` +
-    `<#${String(items[0].reason).split(':')[1]}>. Check it with /sab-status, then reconcile it from /sab-account there.`
+    `<#${String(items[0].reason).split(':')[1]}>. Choose an account for it with /sab-account there: that settles the move, and the others go on.`
   return `⏳ ${sessions} on *${source.email}* ${are} at its usage limit but can't move yet: ${channels}.`
 }
 // Plain causes for the pre-teardown rejections an owner can act on.
@@ -116,7 +116,7 @@ const PAUSE_NOTICE_INTERVAL_MS = 30 * 60000
 const moveRejectedNotice = (attempts, cause, retry) => `⚠️ SAB tried ${attempts} times to move this session to another account and could not${cause}. ` +
   `Nothing was stopped. If the move is still needed, SAB tries again in ${retry}.`
 const MOVE_UNCERTAIN_NOTICE = '⚠️ SAB was moving this session to another account and could not confirm that it resumed. ' +
-  'It will not try again by itself: check /sab-status, then reconcile the move from /sab-account.'
+  'It will not try again by itself: choose an account here with /sab-account, then send a message if the session is asleep.'
 const renewalFailures = {
   timeout: "SAB's automatic renewal of its sign-in did not finish in time.",
   rejected: 'The provider refused to renew its saved sign-in.',

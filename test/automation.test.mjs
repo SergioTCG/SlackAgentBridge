@@ -678,6 +678,51 @@ test('an agent working in a subfolder keeps its automation active across recover
   assert.equal(record.status, 'failed')
 })
 
+test('an automation keeps its conversation when it goes on under a new native ID, also in a subfolder', async t => {
+  const f = fixture()
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }))
+  const { automation } = f.lifecycle.create(f.request)
+  await f.drain()
+  const first = { id: 'first-native', channel: 'CKEPT', tmux: automation.tmux, cwd: f.cwd, pid: 42 }
+  f.state.sessions[first.id] = first
+  f.state.channels[first.channel] = first.id
+  f.lifecycle.correlateSessionStart(first)
+  await f.drain()
+  const record = f.state.automations[f.request.externalKey]
+  assert.equal(record.status, 'active')
+  // Claude copied the conversation: same terminal and channel, a new ID.
+  delete f.state.sessions[first.id]
+  const copy = { ...first, id: 'copied-native', cwd: path.join(f.cwd, 'backend') }
+  f.state.sessions[copy.id] = copy
+  f.state.channels[copy.channel] = copy.id
+  assert.equal(f.lifecycle.correlateSessionStart(copy), true)
+  assert.deepEqual([record.status, record.failure, record.sessionId], ['active', null, 'copied-native'])
+  // A record an earlier release failed this way is restored at the next start.
+  Object.assign(record, { status: 'failed', sessionId: 'first-native', failure: { code: 'session_cwd_mismatch', message: 'x', at: 5 } })
+  f.lifecycle.recover(); await f.drain()
+  assert.deepEqual([record.status, record.failure, record.sessionId], ['active', null, 'copied-native'])
+  assert.deepEqual([f.calls.launch.length, f.calls.inject.length], [1, 1], 'nothing relaunched or re-prompted')
+  // Another channel is not the same automation, whatever its folder.
+  const stranger = { ...copy, id: 'stranger', channel: 'CSTRANGE' }
+  assert.equal(f.lifecycle.correlateSessionStart(stranger), false)
+  assert.equal(record.status, 'failed')
+  assert.equal(record.sessionId, 'copied-native')
+})
+
+test('a first SessionStart from another folder fails its automation, also in the channel prepared for it', async t => {
+  const f = fixture()
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }))
+  const { automation } = f.lifecycle.create(f.request)
+  await f.drain()
+  const record = f.state.automations[f.request.externalKey]
+  record.channelId = 'CPREPARED'
+  const session = { id: 'elsewhere', channel: 'CPREPARED', tmux: automation.tmux, cwd: path.join(f.root, 'other'), pid: 43 }
+  f.state.sessions[session.id] = session
+  f.state.channels[session.channel] = session.id
+  assert.equal(f.lifecycle.correlateSessionStart(session), false)
+  assert.equal(record.failure.code, 'session_cwd_mismatch')
+})
+
 test('a first SessionStart from another folder still fails its automation', async t => {
   const f = fixture()
   t.after(() => fs.rmSync(f.root, { recursive: true, force: true }))

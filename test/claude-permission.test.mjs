@@ -283,7 +283,7 @@ test('the daemon ties a relayed question to its call, and lets the session go wh
   assert.deepEqual(state.perms.abcde, {
     pid: 10, channel: 'C1', ts: '1.0', tool: 'Bash', calls: [{ id: 'toolu_a', transcript: f.transcript('a1'), offset: 0 }],
   })
-  const settled = async () => { sweep(); await new Promise(resolve => setTimeout(resolve, 50)) }
+  const settled = async () => { await sweep(); await new Promise(resolve => setImmediate(resolve)) }
   f.write('a1', called('toolu_a'))
   await settled()
   assert.equal(hasPendingPerm({ channel: 'C1' }), true, 'an open question still holds the session')

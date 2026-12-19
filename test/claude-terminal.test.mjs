@@ -171,6 +171,45 @@ test('a limit banner counts only from the status area and only while nothing new
     'a status line without Claude\'s warning glyph')
 })
 
+// A session with background work, as a real terminal showed it after the limit
+// ended its turn: a command finished later, and the status area lists agents.
+const AGENTS_FOOTER = ['', '                                        ✔ xxxxxx xxxxxxxxx · /xxxxxxx xx xxxxx', BOX_RULE, '❯ ', BOX_RULE, '  main',
+  '  ⏵⏵ bypass permissions on · 18 background tasks · ↓ to manage', '', '  ⏺ main', '  ◯ fork  waiting on 2 shells · Xxxx xxxx · since Thursday …']
+const BACKGROUND_NOTICES = [
+  ['⏺ Background command "Tell me when the long database tests of this branch have"', '  failed with exit code 1'],
+  ['⏺ Background command "Push the branch" completed (exit code 0)'],
+  ['⏺ Monitor event: "the build reached its next stage"'], ['⏺ Monitor "release log" stream ended'], ['⏺ Agent "Check the release notes" finished'],
+  ["⏺ Background shell command didn't finish before the previous session ended"],
+  ["⏺ 3 background shell command tasks didn't finish before the previous session ended. Task ids: x"],
+  ['⏺ No completion record was found for this background shell command from the previous session'],
+]
+
+test('a background notice or the list of agents under the input box does not hide a usage limit', () => {
+  assert.equal(claudeUsageLimitSurface(['  Ran 2 shell commands', LIMIT_NOTICE, '', ...BACKGROUND_NOTICES[0], ...AGENTS_FOOTER].join('\n')), 'ended')
+  assert.equal(claudeUsageLimitSurface([LIMIT_NOTICE, ...AGENTS_FOOTER].join('\n')), 'ended', 'the list alone')
+  for (const notice of BACKGROUND_NOTICES) {
+    assert.equal(claudeUsageLimitSurface([LIMIT_NOTICE, '', ...notice, ...IDLE_FOOTER].join('\n')), 'ended', notice[0])
+    assert.equal(claudeUsageLimitSurface([LIMIT_NOTICE, '', ...notice, '', ...BACKGROUND_NOTICES[1], ...IDLE_FOOTER].join('\n')), 'ended', 'several notices')
+  }
+})
+
+test('anything Claude did after a background notice is still newer than the limit', () => {
+  const after = (...rows) => claudeUsageLimitSurface([LIMIT_NOTICE, '', ...BACKGROUND_NOTICES[0], '', ...rows].join('\n'))
+  assert.equal(after('⏺ The tests failed, so I am fixing them.', ...AGENTS_FOOTER), null, 'an answer')
+  assert.equal(after('✶ Newspapering… (8s · ↓ 487 tokens)', ...AGENTS_FOOTER), null, 'a running turn')
+  assert.equal(after('✽ Pondering…', ...AGENTS_FOOTER), null, 'a turn that has only just started')
+  assert.equal(after(BOX_RULE, '❯ typed but not sent', BOX_RULE), null, 'typed input')
+  assert.equal(after(...AGENTS_FOOTER.map(row => row === '❯ ' ? '❯ typed but not sent' : row)), null, 'typed input over the list of agents')
+  assert.equal(after('✻ Churned for 44s · done 7:52 AM', ...AGENTS_FOOTER), 'ended', 'the summary of the turn that ended')
+  // An answer may start with the same words, or be a single word.
+  for (const answer of ['⏺ Background command finished, so I merged it.', '⏺ Agent work is done.', '⏺ main']) {
+    assert.equal(claudeUsageLimitSurface([LIMIT_NOTICE, answer, ...AGENTS_FOOTER].join('\n')), null, answer)
+  }
+  // Without the rule that closes an empty input box, nothing is the status area.
+  assert.equal(claudeUsageLimitSurface([LIMIT_NOTICE, '❯ ', '  ⏺ main'].join('\n')), null)
+  assert.equal(claudeUsageLimitSurface(['', BOX_RULE, LIMIT_NOTICE, '⏺ An answer.'].join('\n')), null, 'nor on a screen without an input box')
+})
+
 test('the usage-limit chooser is dismissed with one Escape and never buys credits', async () => {
   const sent = []
   let pane = LIMIT_MENU

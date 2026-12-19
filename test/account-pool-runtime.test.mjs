@@ -226,7 +226,7 @@ test('an automatic move that works, also after one rejection, says nothing in it
 })
 
 const UNCERTAIN = '⚠️ SAB was moving this session to another account and could not confirm that it resumed. ' +
-  'It will not try again by itself: check /sab-status, then reconcile the move from /sab-account.'
+  'It will not try again by itself: choose an account here with /sab-account, then send a message if the session is asleep.'
 
 test('an automatic move that may not have resumed is announced in its channel at once', async () => {
   const f = await usageLimitFixture({ restart: async (current, alias, options) => {
@@ -787,6 +787,38 @@ test('an uncertain usage-limit handover halts the others until it is reconciled'
   await f.runtime.reconcile(f.session, { requestId: f.state.accountPools.switches.CMINE.requestId })
   await f.runtime.tick()
   assert.equal(f.state.accountPools.switches.CTWO.phase, 'committed')
+})
+
+test("the owner's account choice settles a stopped move, whether or not its replacement is still there, and the others go on", async () => {
+  for (const gone of [true, false]) {
+    const told = []
+    let restarts = 0
+    const f = await usageLimitFixture({ notifyOwner: async text => { told.push(text) }, restart: async (current, alias, options) => {
+      restarts++
+      current.account = alias; current.pid = 200
+      if (!options.usageLimit || current.channel !== 'CMINE') return
+      if (gone) { current.pid = null; current.tmux = null }
+      throw new Error('resume never became ready')
+    } })
+    const second = { id: 'native-two', channel: 'CTWO', pid: 102, tmux: 'sab-two', cwd: '/two', model: 'opus', effort: 'max', launchFlags: '--dsp' }
+    f.state.sessions[second.id] = second; f.state.channels.CTWO = second.id
+    await f.runtime.tick()
+    assert.equal(f.state.accountPools.switches.CMINE.phase, 'interrupted')
+    assert.equal(f.state.accountPools.switches.CTWO, undefined, 'the next exhausted session waits')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(told.some(text => /halted/.test(text) && /<#CMINE>\. Choose an account for it with \/sab-account there/.test(text)), 'the owner is told the step that works')
+    if (gone) {
+      await assert.rejects(f.runtime.reconcile(f.session, { requestId: f.state.accountPools.switches.CMINE.requestId }), /account_switch_blocked/)
+      assert.throws(() => f.runtime.assertInputAllowed(f.session), /account_handover_uncertain/)
+    }
+    restarts = 0
+    assert.equal((await f.runtime.ownerSwitch(f.session, 'second', { requestId: 'owner-choice' })).status, gone ? 'selected' : 'committed')
+    assert.equal(restarts, gone ? 0 : 1, 'a session without a terminal is not started')
+    f.runtime.assertInputAllowed(f.session)
+    f.runtime.assertLaunchAllowed(f.session)
+    await f.runtime.tick()
+    assert.equal(f.state.accountPools.switches.CTWO.phase, 'committed')
+  }
 })
 
 test('a usage limit, not the reservation estimate, decides whether held work moves', async () => {

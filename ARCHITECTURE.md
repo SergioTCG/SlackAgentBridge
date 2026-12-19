@@ -331,8 +331,10 @@ Claude resurrection requires its exact `SessionStart` PID/tmux claim. A tmux
 that appears briefly and exits is startup failure, not readiness: SAB records
 only its bounded numeric exit status, retries once with a fresh tmux identity,
 then clears the failed input reservation and stale viewport binding and reports
-an actionable Slack error. The queued owner message is retained for an explicit
-later retry; terminal output is never copied into the diagnostic file.
+an actionable Slack error. If the replacement was waiting at a question of
+Claude's own, that error and `daemon.log` name the question by its title. The
+queued owner message is retained for an explicit later retry; no other terminal
+output is copied anywhere.
 
 Codex has one bounded lifecycle exception: an idle `codex resume` may expose a
 ready TUI without emitting `SessionStart`. Every resurrection path first allows
@@ -724,7 +726,9 @@ Claude inbound messages use the explicitly configured MCP Channel server,
 loaded as a development channel. Claude Code 2.1.296 delivers a `server:`
 channel only that way. Its per-launch confirmation is accepted by the consent
 helper solely for SAB's own `server:slack-bridge`, and only on the affirmative
-row. Hooks mirror
+row. The same helper answers Claude's question about trusting the session's
+folder or its repository, which each login asks once, and leaves any broader
+question open. Hooks mirror
 lifecycle and outbound final content; its transcript and statusline support live
 progress, account usage, and topic metadata. `AskUserQuestion` uses the bounded
 structured `PreToolUse.tool_input.questions` payload for Slack text,
@@ -745,7 +749,10 @@ tool call. SAB therefore ties each card to the `PreToolUse` hook that precedes
 the question, and closes the card once that exact call has a result in the
 transcript of the agent that made it. A card whose call is unknown stays open
 until Slack answers it. The pane is no evidence here: the command menu and the
-transcript view cover a question that is still open.
+transcript view cover a question that is still open. A card still open after
+an hour gets one reminder in its channel, with a link to it. The record keeps
+`remindedAt`, so a restart does not repeat it. Codex and Pi questions expire
+after 9.5 minutes, before any reminder.
 
 ### Codex
 

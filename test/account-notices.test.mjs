@@ -7,6 +7,7 @@ import { compileAccountRegistry } from '../daemon/account-registry.mjs'
 import { normalizeQuotaObservation } from '../daemon/account-quota.mjs'
 import { createAccountPoolRuntime } from '../daemon/account-pool-runtime.mjs'
 import { accountPickerBlocks, authoritativeManagementBinding } from '../daemon/management-ui.mjs'
+import { claudeStartupQuestion } from '../daemon/claude-terminal.mjs'
 import { providerOf } from '../daemon/providers.mjs'
 import { safeAccount } from '../daemon/util.mjs'
 
@@ -315,10 +316,12 @@ test('an automatic move restarts and resumes the session without a word in its c
 })
 
 // Runs the real resurrect() and SessionStart completion against a fake terminal.
-async function resume({ quiet = false, attempts = [] } = {}) {
+async function resume({ quiet = false, attempts = [], pane = '' } = {}) {
+  const logged = []
   const posts = [], session = { id: 'native-one', channel: 'CWORK', cwd: '/work', tmux: 'sab-old', provider: 'claude' }
   const launched = []
-  const deps = { post: async (channel, text) => { posts.push(text) }, crypto, path, log: () => {}, Date,
+  const deps = { post: async (channel, text) => { posts.push(text) }, crypto, path, log: (...args) => { logged.push(args.join(' ')) }, Date,
+    claudeStartupQuestion, tmuxCapture: async name => launched.includes(name) ? pane : '',
     fs: { existsSync: () => true, mkdirSync: () => {} }, resurrectInFlight: new Map(), accountPools: { enabled: false, enforcing: false },
     resumeCwd: current => current.cwd, saveState: () => {}, saveStateNow: () => {}, state: { channels: { CWORK: 'native-one' }, sessions: { 'native-one': session } },
     providerOf, resumeArgs: () => [], claudeStartupStatusPath: name => name, removeClaudeStartupStatus: () => {}, nodeIdForSession: () => 'local',
@@ -336,7 +339,7 @@ async function resume({ quiet = false, attempts = [] } = {}) {
   const api = new Function('deps', `const { ${Object.keys(deps).join(', ')} } = deps\nconst pendingBySid = new Map()\n${source}` +
     'return { resurrect, completeAuthoritativeSessionStart, quietResumes }')(deps)
   await api.resurrect(session, undefined, { quiet })
-  return { posts, api, session, deps }
+  return { posts, api, session, deps, logged }
 }
 
 test('a quiet resume posts neither the waking nor the resumed line; any other resume posts both', async () => {
@@ -357,6 +360,18 @@ test('a quiet resume that needs a second launch stays quiet, and one that fails 
   assert.equal(failed.posts.length, 1)
   assert.match(failed.posts[0], /^⚠️ \*The provider process did not initialize\*/)
   assert.equal(failed.api.quietResumes.size, 0)
+})
+
+test('a resume that stops at a question of Claude names that question, in the channel and in the log', async () => {
+  const pane = ['⏺ A private answer.', '────────────', ' Trust this folder?', '', ' /home/me/new', '', ' ❯ No, exit', '   Yes, I trust this folder', '',
+    ' enter to confirm · esc to cancel'].join('\n')
+  const stopped = await resume({ quiet: true, attempts: [false, false], pane })
+  assert.equal(stopped.posts.length, 1)
+  assert.match(stopped.posts[0], /— Claude exited; it was waiting at its question “Trust this folder\?”\. I cleaned up/)
+  assert.equal(stopped.logged.filter(line => /readiness failed .*question “Trust this folder\?”$/.test(line)).length, 2, 'each attempt is logged')
+  assert.ok(![...stopped.posts, ...stopped.logged].some(line => /private|home\/me/.test(line)), 'nothing else of the screen')
+  const silent = await resume({ attempts: [false, false], pane: '⏺ A private answer.' })
+  assert.match(silent.posts.at(-1), /— Claude exited\. I cleaned up/)
 })
 
 async function spawnFrom(channel, { flags = ['--account', 'sparealias'], launch = null, control = 'CCONTROL' } = {}) {
