@@ -29,6 +29,23 @@ Notable changes to this project. Format based on
     leave only the notice that it had started.
   - A first or second rejection, or a move that is only waiting, goes to
     `daemon.log` and is tried again as before.
+- In auto mode a new Claude session starts on the account whose week resets
+  soonest, among the accounts with at least 20% room. Room left in a week is
+  lost at its reset, so the account that resets first is used first. A new
+  session used to start on the Mac's own login whenever that had more than
+  10% room, and only otherwise on the account with the most room.
+  - An account's week is the seven-day window that holds its room, a model's
+    own week included.
+  - The Mac's own login is now one candidate like the others. A tie on the
+    reset goes to the account with more room, then the lower ID. An account
+    whose weekly reset SAB has not seen comes after every known one.
+  - With no account at 20% room, the session starts on the one with the most
+    room, as a handover chooses.
+  - `daemon.log` names each new session's account and the reason:
+    `soonest-reset`, `most-room` or `no-proven-capacity`.
+  - Unchanged: which accounts a launch may use, moves of running sessions and
+    their return to the group's preferred account, and Codex launches, which
+    stay on the Mac's own login.
 
 ### Fixed
 
@@ -93,6 +110,16 @@ Notable changes to this project. Format based on
   channel deduplication path. The directory may be typed through a link or in
   another case. Conflicting, expired and unrelated identities
   cannot register. Startup that remains incomplete is reported after 60 seconds.
+
+### Security
+
+- `hono` is updated to 4.13.28, past GHSA-fchq-xxfc-3c5m, a low-severity
+  advisory against versions before 4.13.26: its AWS Lambda adapters put the
+  `Host` header into the request URL without a check, which can confuse paths
+  behind an Application Load Balancer. `hono` comes with
+  `@modelcontextprotocol/sdk` for its HTTP transport, which SAB never loads:
+  its channel server uses stdio, and SAB runs no Lambda adapter. Only the
+  lockfile changes.
 
 ## [2.6.0] — 2026-12-04
 

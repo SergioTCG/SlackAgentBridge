@@ -216,9 +216,10 @@ test('the status names the measured-capacity target once the current account is 
 
 test("a Mac login signed in to another account is reported once and is never used for new sessions", async () => {
   let email = 'stranger@example.test'
-  const f = setup({ quota: { busy: 10, spare: 10, token: 100 }, nativeLoginIdentity: async () => ({ email }) })
+  // The Mac login has the most room, so a new session starts on it whenever it is a candidate.
+  const f = setup({ quota: { busy: 10, spare: 30, token: 100 }, nativeLoginIdentity: async () => ({ email }) })
   f.runtime.noteLaunch(f.helper)
-  assert.equal(f.runtime.launchSelection({ channelId: 'CNEW', provider: 'claude' }), null, 'before the check, a ready native login is kept')
+  assert.equal(f.runtime.launchSelection({ channelId: 'CNEW', provider: 'claude' }), null, 'before the check, nothing is known: the Mac login')
   await f.runtime.tick(); await settle()
   assert.deepEqual(f.owner, [nativeIdentityNotice({ observed: 'stranger@example.test', expected: 'busy@example.test' })])
   const selection = f.runtime.launchSelection({ channelId: 'CNEW', provider: 'claude' })

@@ -106,6 +106,33 @@ export function choosePoolAccount(registry, { channelId, provider, currentAccoun
     candidates: choices.map(c => ({ accountId: c.account.id, ready: c.ready, reason: c.reason, headroom: c.headroom })) }
 }
 
+// A new session has no current account: the Mac's own login is one candidate
+// like the others, and the group's preferred account plays no part. The
+// candidates are choosePoolAccount's ready accounts. Room left in a week is
+// lost at its reset, so among the candidates with at least `roomPercent` room
+// the one whose week resets soonest wins; a tie goes to the most room, then
+// the id. An account's week is the seven-day window that holds its room: of
+// its active `seven_day*` windows, a model's own included, the one with the
+// least room, and of two with the same room the one that resets later, since
+// the room lasts until both have reset. A weekly reset not observed, or
+// already past, sorts after every known one. With no candidate at
+// `roomPercent`, the most room wins, ties by id, as in a handover.
+export function chooseLaunchAccount(registry, { observations = {}, now = Date.now(), roomPercent = 20, ...options } = {}) {
+  const decision = choosePoolAccount(registry, { ...options, observations, now, currentAccountId: null })
+  if (!decision.accountId) return decision
+  const weekResetsAt = id => {
+    const held = (observations[id]?.windows || []).filter(w => /^seven_day/.test(w.name) && !w.inactive)
+      .sort((a, b) => b.usedPercent - a.usedPercent || b.resetsAt - a.resetsAt)[0]
+    return finite(held?.resetsAt) && held.resetsAt > now ? held.resetsAt : Infinity
+  }
+  const soonest = (a, b) => {
+    const x = weekResetsAt(a.accountId), y = weekResetsAt(b.accountId)
+    return (x === y ? 0 : x < y ? -1 : 1) || b.headroom - a.headroom || a.accountId.localeCompare(b.accountId)
+  }
+  const roomy = decision.candidates.filter(c => c.ready && c.headroom >= roomPercent).sort(soonest)
+  return roomy.length ? { ...decision, accountId: roomy[0].accountId, reason: 'soonest-reset' } : { ...decision, reason: 'most-room' }
+}
+
 export function nextQuotaPollAt(observation, { now = Date.now(), failures = 0, jitter = Math.random() } = {}) {
   const interval = Math.min(3600000, 300000 * 2 ** Math.min(Math.max(0, failures), 4))
   const resets = observation?.windows?.map(w => w.resetsAt).filter(finite) || []

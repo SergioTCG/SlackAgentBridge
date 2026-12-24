@@ -763,7 +763,8 @@ test('a new launch starts on an account with capacity when the native login is e
   assert.match(selection.accountId, /^acct_/)
   assert.equal(f.runtime.launchSelection({ channelId: 'CNEW', provider: 'codex' }), null)
   const healthy = await usageLimitFixture({ quota: { primary: 40, secondary: 10 } })
-  assert.equal(healthy.runtime.launchSelection({ channelId: 'CNEW', provider: 'claude' }), null, 'a ready native login is kept')
+  assert.equal(healthy.runtime.launchSelection({ channelId: 'CNEW', provider: 'claude' })?.account, 'second',
+    'a ready native login is not kept: with no weekly reset known, the most room wins')
   const manual = setup({ mode: 'manual' })
   assert.equal(manual.runtime.launchSelection({ channelId: 'CNEW', provider: 'claude' }), null)
 })
@@ -980,7 +981,105 @@ test('a /sab-new launch, whose channel does not exist yet, starts on the default
   assert.equal(selection.email, 'secondary@example.test')
   assert.equal(f.runtime.launchSelection({ channelId: null, provider: 'codex' }), null, 'Codex reports no account to bind')
   const healthy = await usageLimitFixture({ quota: { primary: 40, secondary: 10 } })
-  assert.equal(healthy.runtime.launchSelection({ channelId: null, provider: 'claude' }), null)
+  assert.equal(healthy.runtime.launchSelection({ channelId: null, provider: 'claude' })?.account, 'second')
+})
+
+// The Mac's own login and token logins in one group, with stable ids so a
+// tie falls to a known order. `rooms` gives each account's room in percent.
+// `weeks` gives its seven-day reset in hours from now: negative is already
+// past, null an unused week with no reset yet, and a missing key no
+// seven-day window at all. `opus` adds a model's own week, `seven_day_opus`,
+// with its own room and reset in hours from now; the account's room is then
+// the smaller of the two.
+const launchId = (kind, key) => `${kind}_launch-fixture-${key}`
+async function launchFixture({ rooms, weeks = {}, opus = {} }) {
+  const keys = Object.keys(rooms)
+  const login = key => key === 'mac' ? [{ kind: 'native-default' }] : [{ kind: 'legacy-claude', alias: key }]
+  const registry = compileAccountRegistry({ schemaVersion: 1, requestId: 'launch-fixture',
+    accounts: keys.map(key => ({ key, provider: 'claude', email: `${key}@example.test`, identityConfirmed: true, credentials: login(key) })),
+    groups: [{ key: 'mine', name: 'Mine', members: keys, preferred: { claude: 'mac' } }], routing: { defaultGroup: 'mine', channels: {} } },
+  { legacyAccounts: keys.filter(key => key !== 'mac').map(key => `${key}=PRIVATE-${key}\n`).join(''), idFactory: launchId })
+  const at = hours => new Date(now + hours * 3600000).toISOString()
+  const week = key => !Object.hasOwn(weeks, key) ? {} : weeks[key] === null ? { seven_day: { utilization: 0, resets_at: null } }
+    : { seven_day: { utilization: 100 - rooms[key], resets_at: at(weeks[key]) } }
+  const opusWeek = key => Object.hasOwn(opus, key)
+    ? { seven_day_opus: { utilization: 100 - opus[key].room, resets_at: at(opus[key].hours) } } : {}
+  const logs = []
+  const runtime = createAccountPoolRuntime({ state: { channels: {}, sessions: {} }, mode: 'auto', readRegistry: () => registry,
+    persist: () => {}, now: () => now, log: (...args) => logs.push(args),
+    readQuota: async account => normalizeQuotaObservation({ provider: 'claude', observedAt: now,
+      identity: { email: account.email, principalId: account.id },
+      quota: { five_hour: { utilization: 100 - rooms[account.key], resets_at: at(1) }, ...week(account.key), ...opusWeek(account.key) } }) })
+  for (const key of keys) await runtime.refresh(key)
+  return { logs, launch: () => runtime.launchSelection({ channelId: null, provider: 'claude' }) }
+}
+
+test('a new session starts on the account whose week resets soonest, and the Mac login is one candidate like the others', async () => {
+  const f = await launchFixture({ rooms: { mac: 90, early: 40 }, weeks: { mac: 144, early: 48 } })
+  assert.equal(f.launch()?.account, 'early', 'the Mac login, also the group\'s preferred account, resets later')
+  assert.deepEqual(f.logs.at(-1), ['new session account', 'early', 'soonest-reset'])
+  const first = await launchFixture({ rooms: { mac: 40, early: 90 }, weeks: { mac: 48, early: 144 } })
+  assert.equal(first.launch(), null, 'the Mac login resets first, so the session starts on it')
+  assert.deepEqual(first.logs.at(-1), ['new session account', 'mac', 'soonest-reset'])
+})
+
+test('a tie on the weekly reset goes to the account with more room, then to the lower id', async () => {
+  const f = await launchFixture({ rooms: { mac: 90, aaa: 40, bbb: 60 }, weeks: { mac: 144, aaa: 48, bbb: 48 } })
+  assert.equal(f.launch()?.account, 'bbb', 'more room wins, though its id sorts later')
+  const even = await launchFixture({ rooms: { mac: 90, aaa: 60, bbb: 60 }, weeks: { mac: 144, aaa: 48, bbb: 48 } })
+  assert.equal(even.launch()?.account, 'aaa')
+  assert.deepEqual(even.logs.at(-1), ['new session account', 'aaa', 'soonest-reset'])
+})
+
+test('an account under 20% room is skipped, though its week resets sooner', async () => {
+  const f = await launchFixture({ rooms: { mac: 90, low: 15, mid: 40 }, weeks: { mac: 144, low: 24, mid: 72 } })
+  assert.equal(f.launch()?.account, 'mid')
+  assert.deepEqual(f.logs.at(-1), ['new session account', 'mid', 'soonest-reset'])
+})
+
+test('with no account at 20% room, a new session starts on the one with the most room', async () => {
+  const f = await launchFixture({ rooms: { mac: 15, most: 18, soon: 12 }, weeks: { mac: 144, most: 72, soon: 24 } })
+  assert.equal(f.launch()?.account, 'most')
+  assert.deepEqual(f.logs.at(-1), ['new session account', 'most', 'most-room'])
+})
+
+test('a weekly reset SAB has not seen, or one already past, sorts after every known one', async () => {
+  const f = await launchFixture({ rooms: { mac: 95, unseen: 90, stale: 95, known: 40 }, weeks: { mac: null, stale: -1, known: 144 } })
+  assert.equal(f.launch()?.account, 'known')
+  assert.deepEqual(f.logs.at(-1), ['new session account', 'known', 'soonest-reset'])
+  // A passed reset needs a fresh reading before its account is a candidate
+  // at all; until then the unknown resets go by room.
+  const unknown = await launchFixture({ rooms: { mac: 80, unseen: 90, stale: 95 }, weeks: { mac: null, stale: -1 } })
+  assert.equal(unknown.launch()?.account, 'unseen')
+  assert.deepEqual(unknown.logs.at(-1), ['new session account', 'unseen', 'soonest-reset'])
+})
+
+test('the week that holds an account\'s room decides, a model\'s own week included', async () => {
+  // a's all-models week is 40% used and ends in 24 h, but its Opus week is 78%
+  // used and ends in 130 h: its room, 22, lasts until then. b's two weeks are
+  // both 30% used and end in 72 h, so b's room is lost first.
+  const held = await launchFixture({ rooms: { mac: 90, a: 60, b: 70 }, weeks: { mac: 144, a: 24, b: 72 },
+    opus: { a: { room: 22, hours: 130 }, b: { room: 70, hours: 72 } } })
+  // The converse: c's Opus week, 60% used, ends in 24 h, and its all-models
+  // week, 10% used, in 150 h. d's two weeks are both 50% used: one ends in
+  // 12 h, and d's room lasts until the other ends, in 72 h.
+  const converse = await launchFixture({ rooms: { mac: 90, c: 90, d: 50 }, weeks: { mac: 144, c: 150, d: 12 },
+    opus: { c: { room: 40, hours: 24 }, d: { room: 50, hours: 72 } } })
+  assert.deepEqual([held.launch()?.account, converse.launch()?.account], ['b', 'c'])
+  assert.deepEqual(held.logs.at(-1), ['new session account', 'b', 'soonest-reset'])
+})
+
+test('exactly 20% room counts as room', async () => {
+  const f = await launchFixture({ rooms: { mac: 90, edge: 20 }, weeks: { mac: 144, edge: 24 } })
+  assert.equal(f.launch()?.account, 'edge')
+  assert.deepEqual(f.logs.at(-1), ['new session account', 'edge', 'soonest-reset'])
+})
+
+test('a launch with a single candidate starts on it, by the old rule and the new', async () => {
+  const other = await launchFixture({ rooms: { mac: 5, only: 60 }, weeks: { mac: 144, only: 48 } })
+  assert.equal(other.launch()?.account, 'only')
+  const mac = await launchFixture({ rooms: { mac: 60, spent: 5 }, weeks: { mac: 144, spent: 48 } })
+  assert.equal(mac.launch(), null, 'the Mac login is the only candidate')
 })
 
 test('a new channel never starts on an account restricted to other channels', () => {
