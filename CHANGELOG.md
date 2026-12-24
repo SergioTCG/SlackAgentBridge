@@ -116,6 +116,12 @@ Notable changes to this project. Format based on
   channel deduplication path. The directory may be typed through a link or in
   another case. Conflicting, expired and unrelated identities
   cannot register. Startup that remains incomplete is reported after 60 seconds.
+- A team worker whose channel was archived now leaves its team within the
+  hour, once no session of the channel runs and it has no unfinished task. Its
+  coordinator's channel gets one message, and nothing is cancelled. A worker
+  archived some other way than with `sab automation stop --archive` used to
+  stay a member until the owner ran `/sab-team remove`. Such workers could
+  fill a team to its 20-member limit, so its coordinator could add no one.
 - `npm test` no longer passes a SAB session's environment to the tests.
   Started from a shell inside a session, the tests and the programs they start
   used to inherit its `TMUX`, its `CCS_*` settings, the live Slack tokens and

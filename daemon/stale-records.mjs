@@ -38,6 +38,29 @@ export function dormantChannelCandidates(state, { alive }) {
   }).map(([channel]) => channel)
 }
 
+// Workers that leave their open team once Slack reports their channel archived:
+// no session of the channel runs, and nothing depends on it any more. No active
+// team task, owning automation, uncertain account handover or provider switch
+// refers to the channel. A worker that coordinates an open team of its own
+// leaves only when that team closes.
+export function idleTeamWorkers(state, { alive }) {
+  const { channels: busy } = inUse(state)
+  const coordinators = new Set(activeTeams(state).map(team => team.coordinatorChannel))
+  const sessions = Object.values(state.sessions || {})
+  const workers = []
+  for (const team of activeTeams(state)) {
+    for (const [channel, member] of Object.entries(team.members || {})) {
+      if (member?.role !== 'worker' || channel === state.control || busy.has(channel) || coordinators.has(channel)) continue
+      const lineage = lineageFor(state, channel)
+      if (lineage?.transition) continue
+      if ([state.channels?.[channel], ...lineageSessionIds(lineage)].some(id => alive(state.sessions?.[id]))) continue
+      if (sessions.some(session => session?.channel === channel && alive(session))) continue
+      workers.push({ team, channel, alias: member.alias })
+    }
+  }
+  return workers
+}
+
 // Open teams whose every channel Slack reports archived.
 export function archivedTeams(state, archived) {
   return activeTeams(state).filter(team => {

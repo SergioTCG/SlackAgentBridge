@@ -99,6 +99,10 @@ automation, and a different request under that key fails. Draining or closed
 teams refuse new workers. `sab automation stop KEY --archive` removes the
 worker's membership (cancelling only its active tasks) and closes any team the
 stopped session coordinated. Task journals and the Slack audit trail remain.
+A worker whose channel is archived some other way leaves its team at the next
+hourly archive sweep, once no session of its channel runs and nothing depends
+on the channel any more, such as an unfinished task. Its departure cancels
+nothing, and its coordinator's channel gets one message about it.
 
 ## Agent hierarchies
 
