@@ -111,6 +111,16 @@ Notable changes to this project. Format based on
   another case. Conflicting, expired and unrelated identities
   cannot register. Startup that remains incomplete is reported after 60 seconds.
 
+### Security
+
+- `hono` is updated to 4.13.28, past GHSA-fchq-xxfc-3c5m, a low-severity
+  advisory against versions before 4.13.26: its AWS Lambda adapters put the
+  `Host` header into the request URL without a check, which can confuse paths
+  behind an Application Load Balancer. `hono` comes with
+  `@modelcontextprotocol/sdk` for its HTTP transport, which SAB never loads:
+  its channel server uses stdio, and SAB runs no Lambda adapter. Only the
+  lockfile changes.
+
 ## [2.6.0] — 2026-12-04
 
 ### Changed
