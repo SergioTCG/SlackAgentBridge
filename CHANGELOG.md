@@ -6,6 +6,8 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+## [2.7.0] — 2026-12-24
+
 ### Added
 
 - A question for approval that is still open after an hour gets one reminder in
@@ -142,6 +144,8 @@ Notable changes to this project. Format based on
   `@modelcontextprotocol/sdk` for its HTTP transport, which SAB never loads:
   its channel server uses stdio, and SAB runs no Lambda adapter. Only the
   lockfile changes.
+
+[2.7.0]: https://github.com/SergioTCG/SlackAgentBridge/releases/tag/v2.7.0
 
 ## [2.6.0] — 2026-12-04
 

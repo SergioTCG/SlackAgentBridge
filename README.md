@@ -167,6 +167,16 @@ run from the checkout already named by the live LaunchAgent; invoking it from
 an isolated development worktree fails before changing hooks, configuration,
 Git state, or the public `sab` link.
 
+Existing 2.6 installations should read [Migrating to
+2.7](docs/migrating-to-2.7.md). Version 2.7 keeps automatic account moves out
+of session channels unless they fail, and starts each new Claude session on
+the account whose week resets soonest. Approval cards close by themselves when
+their question ended in the terminal, and an open one gets a reminder after an
+hour. Claude starts and resumes without stopping at the account chooser, the
+summary question or the reworded trust question. Archived team workers leave
+their teams, and a restart no longer fails tasks of workers at work. No state
+is bulk-migrated.
+
 Existing 2.5 installations should read [Migrating to
 2.6](docs/migrating-to-2.6.md). Version 2.6 moves an ended team task's texts
 out of `state.json` into a private archive, which about halved the state file
