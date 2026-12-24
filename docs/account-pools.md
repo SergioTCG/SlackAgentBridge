@@ -633,11 +633,13 @@ reset, so the account that resets first is used first.
   others, and the group's preferred account plays no part.
 - **Room** is headroom, as before: the smallest room over the account's
   windows. A launch counts no reservations for running sessions.
-- **Its week** is the reset of its seven-day window (`seven_day`, not a model's
-  own weekly window) in the latest reading. A tie goes to the account with more
-  room, then the lower ID. An account whose weekly reset SAB has not seen comes
-  after every known one. A reset already past needs a fresh reading, so until
-  then its account is no candidate.
+- **Its week** is the seven-day window that holds its room: of its weekly
+  windows in use in the latest reading, a model's own (`seven_day_opus`, say)
+  included, the one with the least room. Of two with the same room, the later
+  reset counts, since the room lasts until both have reset. A tie on the reset
+  goes to the account with more room, then the lower ID. An account whose
+  weekly reset SAB has not seen comes after every known one. A reset already
+  past needs a fresh reading, so until then its account is no candidate.
 - **No account at 20%:** the session starts on the one with the most room, as a
   handover would choose.
 - **No candidate:** the session starts on the Mac's own login.

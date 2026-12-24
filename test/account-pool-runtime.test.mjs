@@ -988,9 +988,11 @@ test('a /sab-new launch, whose channel does not exist yet, starts on the default
 // tie falls to a known order. `rooms` gives each account's room in percent.
 // `weeks` gives its seven-day reset in hours from now: negative is already
 // past, null an unused week with no reset yet, and a missing key no
-// seven-day window at all.
+// seven-day window at all. `opus` adds a model's own week, `seven_day_opus`,
+// with its own room and reset in hours from now; the account's room is then
+// the smaller of the two.
 const launchId = (kind, key) => `${kind}_launch-fixture-${key}`
-async function launchFixture({ rooms, weeks = {} }) {
+async function launchFixture({ rooms, weeks = {}, opus = {} }) {
   const keys = Object.keys(rooms)
   const login = key => key === 'mac' ? [{ kind: 'native-default' }] : [{ kind: 'legacy-claude', alias: key }]
   const registry = compileAccountRegistry({ schemaVersion: 1, requestId: 'launch-fixture',
@@ -1000,12 +1002,14 @@ async function launchFixture({ rooms, weeks = {} }) {
   const at = hours => new Date(now + hours * 3600000).toISOString()
   const week = key => !Object.hasOwn(weeks, key) ? {} : weeks[key] === null ? { seven_day: { utilization: 0, resets_at: null } }
     : { seven_day: { utilization: 100 - rooms[key], resets_at: at(weeks[key]) } }
+  const opusWeek = key => Object.hasOwn(opus, key)
+    ? { seven_day_opus: { utilization: 100 - opus[key].room, resets_at: at(opus[key].hours) } } : {}
   const logs = []
   const runtime = createAccountPoolRuntime({ state: { channels: {}, sessions: {} }, mode: 'auto', readRegistry: () => registry,
     persist: () => {}, now: () => now, log: (...args) => logs.push(args),
     readQuota: async account => normalizeQuotaObservation({ provider: 'claude', observedAt: now,
       identity: { email: account.email, principalId: account.id },
-      quota: { five_hour: { utilization: 100 - rooms[account.key], resets_at: at(1) }, ...week(account.key) } }) })
+      quota: { five_hour: { utilization: 100 - rooms[account.key], resets_at: at(1) }, ...week(account.key), ...opusWeek(account.key) } }) })
   for (const key of keys) await runtime.refresh(key)
   return { logs, launch: () => runtime.launchSelection({ channelId: null, provider: 'claude' }) }
 }
@@ -1048,6 +1052,21 @@ test('a weekly reset SAB has not seen, or one already past, sorts after every kn
   const unknown = await launchFixture({ rooms: { mac: 80, unseen: 90, stale: 95 }, weeks: { mac: null, stale: -1 } })
   assert.equal(unknown.launch()?.account, 'unseen')
   assert.deepEqual(unknown.logs.at(-1), ['new session account', 'unseen', 'soonest-reset'])
+})
+
+test('the week that holds an account\'s room decides, a model\'s own week included', async () => {
+  // a's all-models week is 40% used and ends in 24 h, but its Opus week is 78%
+  // used and ends in 130 h: its room, 22, lasts until then. b's two weeks are
+  // both 30% used and end in 72 h, so b's room is lost first.
+  const held = await launchFixture({ rooms: { mac: 90, a: 60, b: 70 }, weeks: { mac: 144, a: 24, b: 72 },
+    opus: { a: { room: 22, hours: 130 }, b: { room: 70, hours: 72 } } })
+  // The converse: c's Opus week, 60% used, ends in 24 h, and its all-models
+  // week, 10% used, in 150 h. d's two weeks are both 50% used: one ends in
+  // 12 h, and d's room lasts until the other ends, in 72 h.
+  const converse = await launchFixture({ rooms: { mac: 90, c: 90, d: 50 }, weeks: { mac: 144, c: 150, d: 12 },
+    opus: { c: { room: 40, hours: 24 }, d: { room: 50, hours: 72 } } })
+  assert.deepEqual([held.launch()?.account, converse.launch()?.account], ['b', 'c'])
+  assert.deepEqual(held.logs.at(-1), ['new session account', 'b', 'soonest-reset'])
 })
 
 test('exactly 20% room counts as room', async () => {

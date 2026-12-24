@@ -110,16 +110,20 @@ export function choosePoolAccount(registry, { channelId, provider, currentAccoun
 // like the others, and the group's preferred account plays no part. The
 // candidates are choosePoolAccount's ready accounts. Room left in a week is
 // lost at its reset, so among the candidates with at least `roomPercent` room
-// the one whose seven-day window resets soonest wins; a tie goes to the most
-// room, then the id. A weekly reset not observed, or already past, sorts after
-// every known one. With no such candidate, the most room wins, ties by id, as
-// in a handover.
+// the one whose week resets soonest wins; a tie goes to the most room, then
+// the id. An account's week is the seven-day window that holds its room: of
+// its active `seven_day*` windows, a model's own included, the one with the
+// least room, and of two with the same room the one that resets later, since
+// the room lasts until both have reset. A weekly reset not observed, or
+// already past, sorts after every known one. With no candidate at
+// `roomPercent`, the most room wins, ties by id, as in a handover.
 export function chooseLaunchAccount(registry, { observations = {}, now = Date.now(), roomPercent = 20, ...options } = {}) {
   const decision = choosePoolAccount(registry, { ...options, observations, now, currentAccountId: null })
   if (!decision.accountId) return decision
   const weekResetsAt = id => {
-    const resetsAt = observations[id]?.windows?.find(w => w.name === 'seven_day')?.resetsAt
-    return finite(resetsAt) && resetsAt > now ? resetsAt : Infinity
+    const held = (observations[id]?.windows || []).filter(w => /^seven_day/.test(w.name) && !w.inactive)
+      .sort((a, b) => b.usedPercent - a.usedPercent || b.resetsAt - a.resetsAt)[0]
+    return finite(held?.resetsAt) && held.resetsAt > now ? held.resetsAt : Infinity
   }
   const soonest = (a, b) => {
     const x = weekResetsAt(a.accountId), y = weekResetsAt(b.accountId)

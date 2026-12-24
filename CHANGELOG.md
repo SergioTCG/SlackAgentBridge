@@ -34,6 +34,8 @@ Notable changes to this project. Format based on
   lost at its reset, so the account that resets first is used first. A new
   session used to start on the Mac's own login whenever that had more than
   10% room, and only otherwise on the account with the most room.
+  - An account's week is the seven-day window that holds its room, a model's
+    own week included.
   - The Mac's own login is now one candidate like the others. A tie on the
     reset goes to the account with more room, then the lower ID. An account
     whose weekly reset SAB has not seen comes after every known one.
