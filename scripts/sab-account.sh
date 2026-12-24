@@ -15,7 +15,8 @@
 #   sab account registry <plan|stage|status|check> ...
 set -euo pipefail
 # The native installer puts claude in ~/.local/bin, which a login shell may lack.
-command -v claude >/dev/null 2>&1 || PATH="$HOME/.local/bin:$PATH"
+# It goes after PATH, so it supplies only claude and never shadows a command PATH finds.
+command -v claude >/dev/null 2>&1 || PATH="$PATH:$HOME/.local/bin"
 
 # Pool tooling must bypass the legacy registry's mkdir/chmod/create steps.
 # Explicit staging writes only its own inactive metadata, never credentials or

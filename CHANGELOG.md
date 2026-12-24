@@ -116,6 +116,16 @@ Notable changes to this project. Format based on
   channel deduplication path. The directory may be typed through a link or in
   another case. Conflicting, expired and unrelated identities
   cannot register. Startup that remains incomplete is reported after 60 seconds.
+- `npm test` no longer passes a SAB session's environment to the tests.
+  Started from a shell inside a session, the tests and the programs they start
+  used to inherit its `TMUX`, its `CCS_*` settings, the live Slack tokens and
+  the user's home folder, and one launcher test could start the real `tmux`.
+  The suite now runs without those values, with an empty home folder and a tmux
+  socket folder of its own, both removed when the run ends.
+- When `sab new` or `sab account` finds a provider missing from `PATH`, it now
+  adds the usual install folders after `PATH` instead of before it. A
+  program that `PATH` already finds, such as a shell's own `node` or a test's
+  stub, is no longer shadowed by one in those folders.
 
 ### Security
 

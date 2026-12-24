@@ -21,7 +21,7 @@
     "audit": "npm audit --omit=dev",
     "check": "node scripts/check-doc-links.mjs && node scripts/check-branding.mjs",
     "daemon": "node daemon/daemon.mjs",
-    "test": "node --test"
+    "test": "node scripts/run-tests.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
