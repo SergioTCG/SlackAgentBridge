@@ -576,7 +576,8 @@ acknowledgement and completion hooks. SAB records a warning-bearing turn report
 and keeps the worker reserved; it neither fabricates a stable final nor
 implicitly certifies task completion. Boot-time idle is deliberately different
 for a legacy running task: SAB cannot prove whether a journaled dispatch reached
-the old provider, so that historical task fails closed. A durable
+the old provider, so that historical task fails closed. SAB decides this only
+after it has looked at every session again, however long that takes. A durable
 `awaiting_release` report needs no replay and is reattached to the exact session
 binding after daemon restart, including while the provider process is dormant.
 An owner message in that dormant worker channel wakes the same reserved native

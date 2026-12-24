@@ -4673,6 +4673,9 @@ const teamTurnProof = new Set()
 const teamContinuationTimers = new Map()
 const teamCoordinatorIdleProof = new Map()
 let teamRecoveryComplete = false
+// When it became complete: the restart proof grace runs from here, so a session
+// looked at late in a long boot still gets all of it.
+let teamRecoveredAt = Infinity
 
 function recordTeamWorkerProof(session, task) {
   teamTurnProof.add(session.id)
@@ -5660,6 +5663,9 @@ function teamRuntimeContext(session) {
 
 async function dispatchTeamTask(task) {
   if (task.status !== 'queued') return false
+  // Until status re-adoption has looked at it, a worker at work looks free. The
+  // first sweep after that sends this task.
+  if (!teamRecoveryComplete) return false
   if (!task.sourcePayloadSlackTs || !task.sourceSlackTs || !targetPayloadCardSettled(task) || !task.targetSlackTs) {
     try { await ensureTeamTaskAudit(task) }
     catch { return false }
@@ -5849,7 +5855,11 @@ function fireDueTeamSchedules(now = Date.now()) {
 }
 
 async function reconcileTeamTasks() {
-  if (teamReconcileRunning) return
+  // A turn that ends during boot asks for a sweep while status re-adoption is
+  // still looking at other sessions. Against that partial snapshot a worker at
+  // work has no proof yet and would lose its task. startTeamReconciler() sweeps
+  // everything once adoption is done.
+  if (!teamRecoveryComplete || teamReconcileRunning) return
   teamReconcileRunning = true
   try {
     const now = Date.now()
@@ -6003,7 +6013,7 @@ async function reconcileTeamTasks() {
           await ensureTeamCompletionDelivery(task).catch(error =>
             log('team dispatch failure delivery deferred', task.id, String(error?.message || error)))
         } else if (!standing && task.status === 'running' && Date.parse(task.startedAt || 0) < teamDaemonStartedAt &&
-            Date.now() - teamDaemonStartedAt >= TEAM_RESTART_PROOF_GRACE_MS && !teamTurnProof.has(target.id)) {
+            Date.now() - teamRecoveredAt >= TEAM_RESTART_PROOF_GRACE_MS && !teamTurnProof.has(target.id)) {
           delete target.teamActiveTaskId
           noteTeamAvailability(target, 'unproved_restart_task_released', now)
           stopPoller(target)
@@ -6025,6 +6035,7 @@ async function reconcileTeamTasks() {
 function startTeamReconciler() {
   if (teamReconciler) return
   teamRecoveryComplete = true
+  teamRecoveredAt = Date.now()
   teamReconciler = setInterval(() => reconcileTeamTasks().catch(error => log('team reconciliation failed', String(error))), TEAM_RECONCILE_MS)
   teamReconciler.unref?.()
   reconcileTeamTasks().then(() => {
