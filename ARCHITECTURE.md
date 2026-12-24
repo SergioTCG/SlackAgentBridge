@@ -121,7 +121,8 @@ them.
   `scripts/sab-account-registry.mjs` implement the opt-in inactive account/group
   registry. Staging alone never changes the daemon's legacy behavior.
 - `daemon/account-quota.mjs` owns quota normalization, sticky selection,
-  shared-principal reservations, and reset-aware switch-back.
+  the new-session launch rule, shared-principal reservations, and reset-aware
+  switch-back.
   `daemon/account-telemetry.mjs` reads native/private credentials only for
   bounded no-inference quota queries. `daemon/account-profiles.mjs` isolates
   explicitly enrolled Codex authentication from shared native resources.

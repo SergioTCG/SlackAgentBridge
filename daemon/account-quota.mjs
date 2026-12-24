@@ -106,6 +106,29 @@ export function choosePoolAccount(registry, { channelId, provider, currentAccoun
     candidates: choices.map(c => ({ accountId: c.account.id, ready: c.ready, reason: c.reason, headroom: c.headroom })) }
 }
 
+// A new session has no current account: the Mac's own login is one candidate
+// like the others, and the group's preferred account plays no part. The
+// candidates are choosePoolAccount's ready accounts. Room left in a week is
+// lost at its reset, so among the candidates with at least `roomPercent` room
+// the one whose seven-day window resets soonest wins; a tie goes to the most
+// room, then the id. A weekly reset not observed, or already past, sorts after
+// every known one. With no such candidate, the most room wins, ties by id, as
+// in a handover.
+export function chooseLaunchAccount(registry, { observations = {}, now = Date.now(), roomPercent = 20, ...options } = {}) {
+  const decision = choosePoolAccount(registry, { ...options, observations, now, currentAccountId: null })
+  if (!decision.accountId) return decision
+  const weekResetsAt = id => {
+    const resetsAt = observations[id]?.windows?.find(w => w.name === 'seven_day')?.resetsAt
+    return finite(resetsAt) && resetsAt > now ? resetsAt : Infinity
+  }
+  const soonest = (a, b) => {
+    const x = weekResetsAt(a.accountId), y = weekResetsAt(b.accountId)
+    return (x === y ? 0 : x < y ? -1 : 1) || b.headroom - a.headroom || a.accountId.localeCompare(b.accountId)
+  }
+  const roomy = decision.candidates.filter(c => c.ready && c.headroom >= roomPercent).sort(soonest)
+  return roomy.length ? { ...decision, accountId: roomy[0].accountId, reason: 'soonest-reset' } : { ...decision, reason: 'most-room' }
+}
+
 export function nextQuotaPollAt(observation, { now = Date.now(), failures = 0, jitter = Math.random() } = {}) {
   const interval = Math.min(3600000, 300000 * 2 ** Math.min(Math.max(0, failures), 4))
   const resets = observation?.windows?.map(w => w.resetsAt).filter(finite) || []

@@ -7017,9 +7017,9 @@ function readModel(session) {
   return null
 }
 
-// In auto mode a new session starts on the account the monitor would move it to
-// anyway, so it never begins on an exhausted login. Its channel does not exist
-// yet, so the default group decides.
+// In auto mode a new session starts on the account whose week resets soonest
+// among those with room, the native login being one candidate. Its channel
+// does not exist yet, so the default group decides.
 function newSessionLaunchAccount(provider) {
   if (!accountPools.enabled) return null
   try { return accountPools.launchSelection({ channelId: null, provider }) }
@@ -8950,8 +8950,8 @@ async function launchAutomation(record) {
     const timer = setTimeout(() => pendingSpawnChannels.delete(record.tmux), 10 * 60000)
     timer.unref?.()
   }
-  // Start on the account the pool would move the session to anyway, so no
-  // launch begins on an exhausted login. A ready native login is kept.
+  // Start on the account whose week resets soonest among those with room, the
+  // native login being one candidate. A prepared channel's route picks the group.
   let launchAccount = null
   try { launchAccount = accountPools.enabled ? accountPools.launchSelection({ channelId: record.channelId || null, provider: record.provider }) : null }
   catch (error) { log('automation launch account selection unavailable', record.externalKey, String(error?.message || error)) }

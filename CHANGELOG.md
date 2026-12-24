@@ -29,6 +29,21 @@ Notable changes to this project. Format based on
     leave only the notice that it had started.
   - A first or second rejection, or a move that is only waiting, goes to
     `daemon.log` and is tried again as before.
+- In auto mode a new Claude session starts on the account whose week resets
+  soonest, among the accounts with at least 20% room. Room left in a week is
+  lost at its reset, so the account that resets first is used first. A new
+  session used to start on the Mac's own login whenever that had more than
+  10% room, and only otherwise on the account with the most room.
+  - The Mac's own login is now one candidate like the others. A tie on the
+    reset goes to the account with more room, then the lower ID. An account
+    whose weekly reset SAB has not seen comes after every known one.
+  - With no account at 20% room, the session starts on the one with the most
+    room, as a handover chooses.
+  - `daemon.log` names each new session's account and the reason:
+    `soonest-reset`, `most-room` or `no-proven-capacity`.
+  - Unchanged: which accounts a launch may use, moves of running sessions and
+    their return to the group's preferred account, and Codex launches, which
+    stay on the Mac's own login.
 
 ### Fixed
 

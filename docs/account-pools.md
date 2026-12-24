@@ -624,9 +624,27 @@ return, a drain or a manual switch waits until the task is idle or reported.
   - **Re-checked before the line goes in:** queued input, maintenance, a
     question, a permission and a switch. For Codex, any live turn as well.
 
-In auto mode, a new session starts on the account the monitor would move it to
-anyway, so no launch begins on an exhausted native login. A native login with
-capacity is kept. An automation uses its prepared channel's route. `/sab-new`
+In auto mode, a new session starts on the account whose week resets soonest,
+among the accounts with at least 20% room. Room left in a week is lost at its
+reset, so the account that resets first is used first.
+- **Candidates** are the accounts a launch may use, as before: ready, with a
+  fresh reading and more than 10% room, and for a profile a login known to
+  start (see *Launch checks*). The Mac's own login is one candidate like the
+  others, and the group's preferred account plays no part.
+- **Room** is headroom, as before: the smallest room over the account's
+  windows. A launch counts no reservations for running sessions.
+- **Its week** is the reset of its seven-day window (`seven_day`, not a model's
+  own weekly window) in the latest reading. A tie goes to the account with more
+  room, then the lower ID. An account whose weekly reset SAB has not seen comes
+  after every known one. A reset already past needs a fresh reading, so until
+  then its account is no candidate.
+- **No account at 20%:** the session starts on the one with the most room, as a
+  handover would choose.
+- **No candidate:** the session starts on the Mac's own login.
+- `daemon.log` names each new session's account and the reason:
+  `soonest-reset`, `most-room` or `no-proven-capacity`.
+
+An automation uses its prepared channel's route. `/sab-new`
 and `/spawn` sessions, whose channel does not exist yet, choose from the
 default group among accounts without a channel allowlist. Codex launches stay
 on the native login: a Codex hook reports no account, so SAB could not bind a

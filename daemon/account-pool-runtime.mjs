@@ -5,7 +5,7 @@ import { channelNodeId, LOCAL_NODE_ID } from './nodes.mjs'
 import { providerOf, resumeArgsFor } from './providers.mjs'
 import { captureTaskMaintenance, captureUsageLimitTaskMaintenance, assertTaskMaintenance } from './account-task-maintenance.mjs'
 import { accountRegistryDigest, previewPoolAccountSelection, publicAccountRegistry } from './account-registry.mjs'
-import { choosePoolAccount, nextQuotaPollAt, quotaReadiness } from './account-quota.mjs'
+import { chooseLaunchAccount, choosePoolAccount, nextQuotaPollAt, quotaReadiness } from './account-quota.mjs'
 import { accountCredentialReference } from './account-profiles.mjs'
 import { handoverCompleteNotice, selectionSavedNotice, usageLimitPauseNotice } from './account-notices.mjs'
 
@@ -753,8 +753,11 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
     return choosePoolAccount(view, { channelId: session.channel, provider: providerOf(session), currentAccountId: source.id,
       observations: data(record.revision), now: now(), preferredAccountId: binding?.preferredAccountId, reservations: {} }).accountId
   }
-  // A new session starts where the monitor would move it anyway, so no launch
-  // begins on an exhausted login. Auto mode only; a ready native login stays.
+  // A new session starts by chooseLaunchAccount's rule: where its week resets
+  // soonest, among the accounts with room, the Mac's own login included. Only
+  // when no account is ready does it start on the Mac's login regardless.
+  // Auto mode only. `daemon.log` names the account and the rule for every
+  // launch it decides.
   // `channelId: null` is a channel created only after launch (`/sab-new`).
   // Claude only: a Codex hook reports no account, so a profile launch could
   // not be bound to the login it actually runs on.
@@ -772,14 +775,20 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
     // A profile whose launch check failed, or has not run, would stop the new session before SessionStart.
     const usable = { ...view, accounts: view.accounts.filter(a => (a.id === native.id && !mismatch) ||
       (!(mismatch && accountCredentialReference(a)?.kind === 'native-default') && (!probeable(a) || launchReady(a)))) }
-    const decision = choosePoolAccount(usable, { channelId, provider, currentAccountId: mismatch ? null : native.id,
+    const decision = chooseLaunchAccount(usable, { channelId, provider,
       observations: data(record.revision), now: now(), reservations: {}, newChannel })
-    const target = decision.reason === 'capacity-handover' && (mismatch || decision.accountId !== native.id)
+    const target = decision.accountId && (mismatch || decision.accountId !== native.id)
       ? view.accounts.find(a => a.id === decision.accountId) : null
     const ref = target && accountCredentialReference(target)
     if (mismatch && !ref) log('new session starts on the Mac login: no profile account is ready', native.key)
-    if (!ref || !['legacy-claude', 'claude-profile'].includes(ref.kind) || target.lifecycle !== 'active') return null
+    // The reason: 'soonest-reset', 'most-room', or 'no-proven-capacity' when
+    // no account is ready and the session starts on the Mac's own login.
+    if (!ref || !['legacy-claude', 'claude-profile'].includes(ref.kind) || target.lifecycle !== 'active') {
+      log('new session account', native.key, decision.reason)
+      return null
+    }
     if (!newChannel) previewPoolAccountSelection(record, { channelId, provider, account: target.id })
+    log('new session account', target.key, decision.reason)
     return { account: ref.kind === 'legacy-claude' ? ref.alias : ref.profile, accountKind: ref.kind, accountId: target.id, email: target.email }
   }
   // The daemon's Codex poller pauses a limit-ended turn only when the pool can
