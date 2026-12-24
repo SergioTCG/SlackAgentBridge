@@ -62,7 +62,7 @@ import {
 import {
   deleteHandoffs, handoffPrompt, readHandoff, targetBootstrapPrompt, validateBootstrapReply, writeHandoff,
 } from './handoffs.mjs'
-import { archivedTeams, dormantChannelCandidates, orphanSessionIds } from './stale-records.mjs'
+import { archivedTeams, dormantChannelCandidates, idleTeamWorkers, orphanSessionIds } from './stale-records.mjs'
 import {
   normalizeManagedPolicy, parseManagedRunCommand, sanitizeManagedSnapshot, sanitizeRoutingSnapshot,
 } from '../pi/managed-core.mjs'
@@ -10235,6 +10235,8 @@ setInterval(async () => {
 // archived channel only when its running session ends, so a channel archived
 // after its session stopped kept its records forever. Check stopped sessions'
 // channels at boot and hourly; a running session is left to the liveness sweep.
+// A team worker whose channel was archived with no work left leaves its team in
+// the same sweep, so the team has room again without the owner's /sab-team remove.
 let archivedSweepRunning = false
 async function sweepArchivedChannels() {
   if (archivedSweepRunning) return
@@ -10272,10 +10274,22 @@ async function sweepArchivedChannels() {
       } catch (e) { failed++; lastError = e?.data?.error || String(e) }
       await sleep(200)
     }
+    // A worker can still be a member after its channel's records are gone, so ask
+    // Slack about every idle worker's channel, not only the stopped sessions'.
+    const archivedWorkers = new Set()
+    for (const channel of new Set(idleTeamWorkers(state, { alive }).map(worker => worker.channel))) {
+      if (archived.has(channel)) { archivedWorkers.add(channel); continue }
+      try {
+        const info = await web.conversations.info({ channel })
+        if (info.channel?.is_archived) archivedWorkers.add(channel)
+      } catch (e) { failed++; lastError = e?.data?.error || String(e) }
+      await sleep(200)
+    }
     if (failed) log('archived sweep:', failed, 'channel check(s) failed, last:', lastError)
     // The Slack calls yield, so act only on channels still stopped and unused.
     const stillDormant = new Set(dormantChannelCandidates(state, { alive }))
     for (const channel of archived) if (!stillDormant.has(channel)) archived.delete(channel)
+    const idleArchived = idleTeamWorkers(state, { alive }).filter(worker => archivedWorkers.has(worker.channel))
     const teams = [...new Map([
       ...archivedTeams(state, archived),
       ...activeTeams(state).filter(team => archivedCoordinators.has(team.coordinatorChannel)),
@@ -10296,10 +10310,23 @@ async function sweepArchivedChannels() {
         departures.push({ parent, alias, team, cancelled: result.cancelled })
       }
     }
+    // Nothing depends on an idle worker, so its removal cancels no task.
+    const closedTeams = new Set(teams.map(team => team.id))
+    const leavers = []
+    for (const worker of idleArchived) {
+      if (closedTeams.has(worker.team.id)) continue
+      let result
+      try { result = removeTeamWorker(state, worker.team.id, worker.channel, { reason: 'The worker channel was archived.' }) } catch (error) {
+        log('archived sweep: kept worker', worker.channel, 'in team', worker.team.id, error?.code || String(error?.message || error))
+        continue
+      }
+      revokeCancelledTeamTasks(result.cancelled)
+      clearTeamTurnAfterMembershipChange(worker.channel)
+      leavers.push(worker)
+    }
     let channels = 0
     for (const channel of archived) {
-      // A team with a channel still open keeps all its members; the owner
-      // removes an archived worker with /sab-team remove.
+      // A worker still at work stays in its open team until that work ends.
       try { if (activeTeamForChannel(state, channel)) continue } catch { continue }
       deleteLineage(state, channel)
       deleteHandoffs(CONFIG_DIR, channel)
@@ -10307,7 +10334,7 @@ async function sweepArchivedChannels() {
     }
     const orphans = orphanSessionIds(state, { alive })
     for (const sid of orphans) delete state.sessions[sid]
-    if (!teams.length && !channels && !orphans.length) return
+    if (!teams.length && !channels && !orphans.length && !leavers.length) return
     saveStateNow(state)
     for (const departure of departures) {
       await announceCancelledTeamTasks(departure.cancelled)
@@ -10321,15 +10348,27 @@ async function sweepArchivedChannels() {
           `🕸️ Session team \`${team.name}\` was closed because its coordinator channel was archived. Existing provider sessions are unaffected.`).catch(() => {})
       }
     }
+    // One message per team, in its coordinator's channel.
+    for (const team of new Set(leavers.map(worker => worker.team))) {
+      const left = leavers.filter(worker => worker.team === team).map(worker => `<#${worker.channel}> (\`${worker.alias}\`)`)
+      await post(team.coordinatorChannel, left.length === 1
+        ? `🗄️ ${left[0]} was archived with no unfinished task, so it left \`${team.name}\`.`
+        : `🗄️ ${left.length} workers were archived with no unfinished task, so they left \`${team.name}\`: ${left.join(', ')}.`).catch(() => {})
+    }
     const removed = [
       channels && `${channels} archived channel(s)`,
       orphans.length && `${orphans.length} unreachable session record(s)`,
     ].filter(Boolean).join(' and ')
     const closed = teams.map(team => `\`${team.name}\``).join(', ')
-    log('archived sweep: removed', channels, 'channel(s),', orphans.length, 'orphan(s), closed', teams.length, 'team(s)')
+    log('archived sweep: removed', channels, 'channel(s),', orphans.length, 'orphan(s), closed', teams.length, 'team(s),',
+      leavers.length, 'archived worker(s) left their team')
     if (state.control) {
-      await post(state.control, `🧹 Removed SAB records of ${removed || 'no channels'}` +
-        (teams.length ? `, and closed team(s) ${closed} whose coordinator channel or every channel is archived.` : '.')).catch(() => {})
+      const summary = [
+        (removed || teams.length) && `Removed SAB records of ${removed || 'no channels'}` +
+          (teams.length ? `, and closed team(s) ${closed} whose coordinator channel or every channel is archived` : ''),
+        leavers.length && `${leavers.length} archived worker(s) with no unfinished task left their team`,
+      ].filter(Boolean).join('. ')
+      await post(state.control, `🧹 ${summary}.`).catch(() => {})
     }
   } finally {
     archivedSweepRunning = false
