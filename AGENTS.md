@@ -264,6 +264,23 @@ shellcheck -S warning bin/sab scripts/run-session.sh scripts/claude-consent.sh \
   install.sh install-codex.sh install-pi.sh
 ```
 
+Run the suite with `npm test`, or a part of it with
+`npm test -- test/<name>.test.mjs`. Don't run `node --test` directly.
+`scripts/run-tests.mjs` starts the tests without `TMUX`, `CCS_*`, `SLACK_*`,
+`SAB_*` or a provider's session and login values. They get an empty `HOME` and
+a tmux socket folder (`TMUX_TMPDIR`) of the run's own. When the run ends, it
+stops any tmux server left in that folder and removes both folders. This is
+what makes the suite safe to start from a shell inside a SAB session, an
+agent's included: no test gets that session's tmux server, settings, Slack
+tokens or home folder. A plain `node --test` does none of this. When you write
+a test:
+
+- set any of those values the test needs itself;
+- start `tmux` or a provider CLI only as a stub first on `PATH`, or with a
+  socket in a temporary folder;
+- point a client at a server the test starts, for example with
+  `SAB_ACCOUNT_URL`, never at `127.0.0.1:8877`, where the live daemon listens.
+
 For a release, also complete `docs/stability-policy.md` and
 `docs/release-checklist.md`. Real Slack, Ghostty,
 Claude, Codex, and Pi smoke tests happen only in a controlled maintenance window or

@@ -31,11 +31,13 @@ record_startup_exit() {
   mv -f "$tmp_status" "$startup_status_file" 2>/dev/null || rm -f "$tmp_status"
 }
 
-command -v tmux >/dev/null 2>&1 || PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+# A command missing from PATH is looked for in the usual install folders. They go after PATH, so
+# they supply only what is missing and never shadow a command PATH already finds, such as a stub.
+command -v tmux >/dev/null 2>&1 || PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 case "$provider" in
-  claude) command -v claude >/dev/null 2>&1 || PATH="$HOME/.local/bin:$PATH" ;;
-  codex) command -v codex >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH" ;;
-  pi) command -v pi >/dev/null 2>&1 || PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH" ;;
+  claude) command -v claude >/dev/null 2>&1 || PATH="$PATH:$HOME/.local/bin" ;;
+  codex) command -v codex >/dev/null 2>&1 || PATH="$PATH:/opt/homebrew/bin:$HOME/.local/bin" ;;
+  pi) command -v pi >/dev/null 2>&1 || PATH="$PATH:/opt/homebrew/bin:$HOME/.local/bin" ;;
 esac
 
 export CCS_BRIDGE=1

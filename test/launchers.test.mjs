@@ -146,6 +146,8 @@ test('local sab new preserves provider argv without evaluating it through a shel
   try {
     const marker = path.join(temp, 'must-not-exist')
     fs.writeFileSync(path.join(temp, 'tmux'), '#!/bin/bash\nprintf "%s\\n" "$@"\n', { mode: 0o755 })
+    // With pi found on PATH the runner looks in no install folder, so this stub is the only tmux it starts.
+    fs.writeFileSync(path.join(temp, 'pi'), '#!/bin/bash\nexit 0\n', { mode: 0o755 })
     const literal = `--model=literal;touch ${marker}`
     const run = spawnSync(sab, ['new', 'pi', '--cwd', temp, literal, '--thinking=xhigh'], {
       encoding: 'utf8', env: {
@@ -160,6 +162,36 @@ test('local sab new preserves provider argv without evaluating it through a shel
     assert.ok(args.includes('CCS_PROVIDER=pi'))
     assert.ok(args.includes(literal))
     assert.equal(fs.existsSync(marker), false)
+  } finally { fs.rmSync(temp, { recursive: true, force: true }) }
+})
+
+// The runner looks for a provider missing from PATH in the usual install folders. Those folders come
+// after PATH: put first, a real program in them would shadow a stub that a test put first on PATH, and
+// the test would start it.
+test('runner looks for a missing provider after PATH, so it never shadows a program PATH finds', () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-path-order-'))
+  try {
+    const stubs = path.join(temp, 'stubs')
+    const home = path.join(temp, 'home')
+    const installed = path.join(home, '.local', 'bin')
+    fs.mkdirSync(stubs)
+    fs.mkdirSync(installed, { recursive: true })
+    const log = path.join(temp, 'claude-saw')
+    fs.writeFileSync(path.join(stubs, 'tmux'), '#!/bin/bash\necho stub-session\n', { mode: 0o755 })
+    // A tmux in the install folder too, which the runner must not reach while PATH has one.
+    fs.writeFileSync(path.join(installed, 'tmux'), '#!/bin/bash\necho installed-session\n', { mode: 0o755 })
+    // Claude only in the install folder, where the runner still finds it.
+    fs.writeFileSync(path.join(installed, 'claude'), '#!/bin/bash\nprintf "%s\\n" "$CCS_TMUX" > "$CLAUDE_TEST_LOG"\n', { mode: 0o755 })
+    const run = spawnSync(runner, ['claude'], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${stubs}:/usr/bin:/bin`, HOME: home, CCS_CONFIG_DIR: path.join(temp, 'config'),
+        TMUX: 'test-client', CLAUDE_TEST_LOG: log,
+      },
+    })
+    assert.equal(run.status, 0, run.stderr)
+    // The runner names its tmux session with the first tmux on its PATH.
+    assert.equal(fs.readFileSync(log, 'utf8').trim(), 'stub-session')
   } finally { fs.rmSync(temp, { recursive: true, force: true }) }
 })
 
