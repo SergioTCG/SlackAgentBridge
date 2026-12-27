@@ -1046,6 +1046,15 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
       await announceLastingPauses()
     } finally { tickRunning = false }
   }
+  // The account a selector names for this session's channel, resolved as a
+  // switch would resolve it; throws when no permitted account matches.
+  const preview = (session, selector) => {
+    if (!enabled) fail('account_pool_read_only')
+    if (!authoritative(session)) fail('stale_account_session')
+    const { record } = registry()
+    const { account } = previewPoolAccountSelection(record, { channelId: session.channel, provider: providerOf(session), account: selector })
+    return { id: account.id, email: account.email }
+  }
   // An owner's own switch: the usage-limit rules apply when the pool measured
   // the session's account exhausted and its turn visibly stopped at the limit.
   const ownerSwitch = async (session, selector, options = {}) => {
@@ -1055,6 +1064,6 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
   const accountIdFor = session => {
     try { return enabled && authoritative(session) ? currentAccount(registry().view, session)?.id || null : null } catch { return null }
   }
-  return Object.freeze({ enabled, enforcing, mode, status, inventory, manage, refresh, switchAccount, ownerSwitch, reconcile, tick, recover,
+  return Object.freeze({ enabled, enforcing, mode, status, inventory, manage, refresh, switchAccount, ownerSwitch, preview, reconcile, tick, recover,
     assertLaunchAllowed, assertInputAllowed, assertProviderLaunchAllowed, launchSelection, measuredExhaustion, accountIdFor, noteLaunch })
 }

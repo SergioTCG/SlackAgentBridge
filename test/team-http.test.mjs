@@ -149,6 +149,29 @@ test('team HTTP accepts JSON-safe send, reply, control, and mode requests', asyn
     ['checkpoint', 'complete', 'release', 'continue', 'cancel', 'replace', 'message', 'mode'])
 })
 
+test('team HTTP accepts a coordinator account move and lists its team moves', async () => {
+  const calls = []
+  const service = {
+    moveAccount: async (meta, body) => { calls.push(['move', meta, body]); return { move: { channel: 'CWORK', status: 'pending' } } },
+    accountMoves: async (meta, query) => { calls.push(['moves', meta, query]); return [{ channel: 'CWORK', status: 'moved' }] },
+  }
+  await withServer(service, async base => {
+    let response = await fetch(`${base}/team/account-move${caller}`, { method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ to: 'builder', account: 'second', requestId: 'm1' }) })
+    assert.equal(response.status, 202)
+    assert.deepEqual(await response.json(), { ok: true, move: { channel: 'CWORK', status: 'pending' } })
+    response = await fetch(`${base}/team/account-moves${caller}&team=core`, { headers })
+    assert.deepEqual(await response.json(), { ok: true, moves: [{ channel: 'CWORK', status: 'moved' }] })
+    response = await fetch(`${base}/team/account-move${caller}`, { method: 'POST', headers, body: '{}' })
+    assert.equal(response.status, 415, 'a move must be JSON')
+    response = await fetch(`${base}/team/account-move${caller}`, { headers })
+    assert.equal(response.status, 405)
+  })
+  assert.deepEqual(calls.map(call => [call[0], call[2]]), [
+    ['move', { to: 'builder', account: 'second', requestId: 'm1' }], ['moves', { team: 'core' }]])
+  assert.deepEqual(calls[0][1], { ppid: '123', tmux: 'sab-test', provider: 'codex' })
+})
+
 test('team HTTP rejects browser origins, non-loopback Host, wrong media type, and oversized bodies', async () => {
   const service = { context: async () => null, peers: async () => [], inbox: async () => [], task: async () => null, send: async () => ({}), reply: async () => ({}) }
   await withServer(service, async base => {

@@ -181,3 +181,36 @@ test('sab team uses JSON-safe task, wait, reply, inbox, and file requests', asyn
   const fileRequest = requests.filter(request => request.url.startsWith('/team/reply'))[1]
   assert.deepEqual(fileRequest.body.paths, [path.resolve('report final.pdf')])
 })
+
+test('sab team move-account names one session and an account; account-moves lists them', async t => {
+  const requests = []
+  const server = http.createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    requests.push({ method: req.method, url: req.url, body: body ? JSON.parse(body) : null })
+    res.setHeader('content-type', 'application/json')
+    if (req.url.startsWith('/team/account-move?')) return res.end(JSON.stringify({ ok: true, move: { channel: 'CWORK', status: 'pending' } }))
+    if (req.url.startsWith('/team/account-moves')) return res.end(JSON.stringify({ ok: true, moves: [{ channel: 'CWORK', status: 'moved' }] }))
+    res.writeHead(404); res.end(JSON.stringify({ ok: false }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const env = { ...process.env, NODE_ENV: 'test', SAB_TEAM_URL: `http://127.0.0.1:${server.address().port}`, CCS_BRIDGE: '1', CCS_TMUX: 'sab-test', CCS_PROVIDER: 'claude' }
+  const moved = await run(['move-account', '--to', 'builder', '--account', 'second', '--team', 'core', '--request-id', 'm1'], env)
+  assert.equal(moved.status, 0, moved.stderr)
+  assert.deepEqual(JSON.parse(moved.stdout), { channel: 'CWORK', status: 'pending' })
+  assert.equal((await run(['move-account', '--self', '--account', 'second'], env)).status, 0)
+  const listed = await run(['account-moves', '--team', 'core', '--json'], env)
+  assert.deepEqual(JSON.parse(listed.stdout), [{ channel: 'CWORK', status: 'moved' }])
+  assert.deepEqual(requests.map(request => [request.method, request.url.split('?')[0], request.body]), [
+    ['POST', '/team/account-move', { to: 'builder', account: 'second', team: 'core', requestId: 'm1' }],
+    ['POST', '/team/account-move', { self: true, account: 'second' }],
+    ['GET', '/team/account-moves', null]])
+  assert.match(requests[2].url, /^\/team\/account-moves\?team=core&ppid=\d+&tmux=sab-test$/)
+  for (const args of [['move-account', '--account', 'second'], ['move-account', '--self', '--to', 'builder', '--account', 'second'],
+    ['move-account', '--self'], ['move-account', '--self', '--account', 'second', '--now']]) {
+    const refused = await run(args, env)
+    assert.equal(refused.status, 2, args.join(' '))
+  }
+  assert.equal(requests.length, 3, 'a malformed command sends nothing')
+})

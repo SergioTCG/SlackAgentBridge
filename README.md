@@ -287,6 +287,7 @@ sab team mode draining
 sab team wait --task TASK_ID --json
 sab team schedule --every 15m --note 'Check CI'
 sab team wake --to WORKER_ALIAS
+sab team move-account --to WORKER_ALIAS --account ACCOUNT
 sab team tree --json
 sab automation create ...
 sab automation status EXTERNAL_KEY
@@ -518,7 +519,10 @@ leg duplication. A coordinator may wake a dormant worker only with
 `sab team wake --to ALIAS`, and only while that worker holds an active task in
 its team. SAB itself wakes a dormant standing worker once a pending follow-up
 is waiting. `sab team schedule --every 15m` registers a bounded timer wake, and
-`sab team tree --json` shows the team hierarchy for monitoring.
+`sab team tree --json` shows the team hierarchy for monitoring. When the owner
+sets `CCS_TEAM_ACCOUNT_MOVES=1`, `sab team move-account` lets a coordinator
+move a session of its team, or its own, to another account at that session's
+next safe boundary; every request is posted in the control channel.
 
 If an exact live Codex worker visibly returns to its idle prompt after a task
 but omits the completion hook, SAB records a warning-bearing turn report; it
@@ -782,6 +786,8 @@ with the same Socket Mode token.
 - Config/state: `~/.config/ccs/`
 - Logs: `~/.config/ccs/daemon.log`
 - Disable self-update: `CCS_AUTO_UPDATE=0`
+- Let team coordinators move their team's sessions between accounts:
+  `CCS_TEAM_ACCOUNT_MOVES=1` (needs account pools in `manual` or `auto` mode)
 - Optional dockless Ghostty viewports: `CCS_GHOSTTY_HIDDEN=1`
 - Local API: loopback port `8877`; never proxy or expose it
 

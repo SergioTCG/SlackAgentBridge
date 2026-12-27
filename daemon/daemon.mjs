@@ -95,6 +95,7 @@ import { inviteAndResolveCollaborator, inviteAndWhitelistCollaborator } from './
 import { createTerminalControl } from './terminal-control.mjs'
 import { handleTerminalHttp } from './terminal-http.mjs'
 import { createAccountPoolRuntime } from './account-pool-runtime.mjs'
+import { createTeamAccountMoves, teamAccountMoveTarget } from './team-account-moves.mjs'
 import { accountDetailsPointer, handoverStartNotice, spawnNotice, subscriptionSwitchNotice, usageLimitPauseNotice } from './account-notices.mjs'
 import { handleAccountPoolHttp } from './account-pool-http.mjs'
 import { readAccountIdentity, readAccountQuota, verifyClaudeLaunchIdentity } from './account-telemetry.mjs'
@@ -450,6 +451,32 @@ const accountPools = createAccountPoolRuntime({
     }
     scheduleSessionInputDrain(session, providerOf(session), session.tmux, 0)
   },
+})
+// When the owner allows it (CCS_TEAM_ACCOUNT_MOVES=1), a coordinator may ask
+// for the move /sab-account makes: one session of the team it coordinates,
+// its own included, to a named account, at that session's next safe boundary.
+const teamAccountMoves = createTeamAccountMoves({
+  state, enabled: accountPools.enforcing && process.env.CCS_TEAM_ACCOUNT_MOVES === '1', // manual or auto pools only
+  ownerSwitch: (session, selector, options) => accountPools.ownerSwitch(session, selector, options),
+  preview: (session, selector) => accountPools.preview(session, selector),
+  resolveTarget: (team, coordinator, { to, self }) => {
+    const channel = self ? coordinator.channel : resolveTeamPeer(state, team.id, to).channel
+    const found = teamAccountMoveSession(team, channel)
+    if (!found.session) throw new TeamError('target_authority_lost', `That session cannot move: ${found.reason}.`, 409)
+    return { channel, alias: team.members?.[channel]?.alias || 'coordinator', session: found.session }
+  },
+  currentTarget: (record, channel) => {
+    let team
+    try { team = teamById(state, record.teamId) } catch { return { reason: 'its team was closed' } }
+    if (team.coordinatorChannel !== record.coordinatorChannel) return { reason: 'the team has another coordinator' }
+    return teamAccountMoveSession(team, channel)
+  },
+  notifyOwner: message => {
+    if (!state.control) throw new Error('no_control_channel')
+    return post(state.control, message)
+  },
+  save: () => saveStateNow(state),
+  log: (...args) => log(...args),
 })
 const bootSessionInputClaims = createBootSessionInputClaims(state)
 const isNoSpaceError = error => error?.code === 'ENOSPC' || /no space left on device/i.test(String(error?.message || error))
@@ -6450,6 +6477,12 @@ function teamTreeNode(team, depth = 1) {
   }
 }
 
+function teamAccountMoveSession(team, channel) {
+  return teamAccountMoveTarget(state, team, channel, { sessionFor: sessionByChannel, isLocal: session => {
+    try { return nodeIdForSession(session) === LOCAL_NODE_ID } catch { return false } // an unreadable node binding is not local
+  } })
+}
+
 function requireCoordinatedTeam(session, selector = null) {
   const team = coordinatedTeamForChannel(state, session.channel)
   if (!team) throw new TeamError('task_control_not_allowed', 'Only a team coordinator may do that.', 403)
@@ -6972,6 +7005,23 @@ const teamService = {
       `⏰ Waking <#${channel}> (\`${member.alias}\`) for its active task \`${task.id}\`.`).catch(() => {})
     await post(channel, `⏰ The coordinator <#${team.coordinatorChannel}> is waking this session for task \`${task.id}\`.`).catch(() => {})
     return { woke: true, alias: member.alias, taskId: task.id }
+  },
+  // Coordinator account moves are controls with their own receipts, not task
+  // mutations; the bridge applies each at its session's next safe boundary.
+  async moveAccount(caller, request) {
+    const session = await resolveTeamCaller(caller)
+    requireTeamCallerContext(session)
+    const team = requireCoordinatedTeam(session, request.team)
+    assertCoordinatorTaskControl(session, coordinatorAuthority(team))
+    const move = await teamAccountMoves.request({ team, coordinator: session, to: request.to ?? null,
+      self: request.self === true, account: request.account, requestId: request.requestId ?? null })
+    setImmediate(() => teamAccountMoves.run().catch(error => log('team account moves failed', String(error?.message || error))))
+    return { move }
+  },
+  async accountMoves(caller, request) {
+    const session = await resolveTeamCaller(caller)
+    requireTeamCallerContext(session)
+    return teamAccountMoves.status(requireCoordinatedTeam(session, request.team))
   },
   async tree(caller) {
     const session = await resolveTeamCaller(caller)
@@ -10479,6 +10529,10 @@ startEventLoopWatch({ log, takeWriteStats: takeStateWriteStats })
     accountPools.tick().catch(() => log('account pool monitoring unavailable; inspect registry/auth; no account fallback was attempted'))
     setInterval(() => accountPools.tick().catch(() =>
       log('account pool monitoring unavailable; inspect registry/auth; no account fallback was attempted')), 60000).unref?.()
+    if (teamAccountMoves.enabled) {
+      setInterval(() => teamAccountMoves.run().catch(error =>
+        log('team account moves failed', String(error?.message || error))), 15000).unref?.()
+    }
   }
   selfUpdate('boot').catch(e => log('self-update error', String(e)))
 })().catch(e => { log('BOOT FAILED', e); process.exit(1) })

@@ -191,6 +191,11 @@
 - [ ] After a restart, `sab team wake --to ALIAS` resumes a dormant executor
       that holds an active task, refuses one without a task, and rate-limits a
       repeat. A dormant standing epic with a pending message is woken once.
+- [ ] With `CCS_TEAM_ACCOUNT_MOVES=1`, `sab team move-account --to ALIAS` from
+      a coordinator turn moves an idle worker once its turn ends, and
+      `--self` moves the coordinator after its own turn. Each request and
+      outcome appears in the control channel; without the setting the command
+      is refused.
 - [ ] `sab team tree --json` from main and the epic, and `/sab-team tree` from
       the control channel, show the hierarchy with no raw channel IDs in JSON.
 - [ ] Restart while the epic holds its standing task, both idle and mid-turn.

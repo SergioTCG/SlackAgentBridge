@@ -838,6 +838,18 @@ it:
 Native refresh support is not a claim that every current credential has been
 upgraded. Browser authentication for a new account is an owner action.
 
+### Moves a team coordinator asks for
+
+With `CCS_TEAM_ACCOUNT_MOVES=1`, a team coordinator may ask for an owner switch
+of one session of the team it coordinates, or of its own, with
+`sab team move-account` (see
+[session teams](session-teams.md#moving-sessions-between-accounts)). The daemon
+runs it as the owner's switch at that session's next safe boundary, with the
+same eligibility, identity checks and notices, and posts each request and every
+outcome other than a completed move, which the switch announces itself, in the
+control channel. The setting is off by default, and without it the command is
+refused.
+
 ### Explicit maintenance of a reported task
 
 ```bash

@@ -56,7 +56,7 @@ export async function handleTeamHttp(req, res, url, service) {
     '/team/context', '/team/peers', '/team/inbox', '/team/send', '/team/reply',
     '/team/checkpoint', '/team/complete', '/team/release', '/team/continue', '/team/cancel',
     '/team/replace', '/team/message', '/team/mode', '/team/schedule', '/team/schedules',
-    '/team/unschedule', '/team/wake', '/team/tree',
+    '/team/unschedule', '/team/wake', '/team/tree', '/team/account-move', '/team/account-moves',
   ].includes(url.pathname) || taskMatch || mutationMatch
   if (!known) return false
   try {
@@ -162,6 +162,15 @@ export async function handleTeamHttp(req, res, url, service) {
     }
     if (url.pathname === '/team/wake' && req.method === 'POST') {
       sendJson(res, 200, { ok: true, ...(await service.wake(caller, await readJson(req))) })
+      return true
+    }
+    // An account move is accepted now and applied at the session's next safe boundary.
+    if (url.pathname === '/team/account-move' && req.method === 'POST') {
+      sendJson(res, 202, { ok: true, ...(await service.moveAccount(caller, await readJson(req))) })
+      return true
+    }
+    if (url.pathname === '/team/account-moves' && req.method === 'GET') {
+      sendJson(res, 200, { ok: true, moves: await service.accountMoves(caller, { team: url.searchParams.get('team') }) })
       return true
     }
     if (url.pathname === '/team/tree' && req.method === 'GET') {
