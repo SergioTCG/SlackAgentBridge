@@ -6,6 +6,25 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Changed
+
+- A session that a fully set-up automation owns now moves between accounts like
+  any other session. The owner's `/sab-account`, the account picker,
+  `sab account pool switch` and the automatic moves away from an account that is
+  running out all apply to it, at the same safe boundaries as for any session:
+  no turn in progress, no open question or permission and no delegated task
+  running. Until now only a usage-limit handover moved such a session. So team
+  workers that an automation had started stayed on an account until it ran out,
+  and even the owner could not move them. An automation that is still setting
+  up keeps its session where it is.
+  - The reservation estimate counts such a session as movable too, so an
+    account that carries idle team workers shows more room than before.
+- An automatic move away from an account that still works now leaves a session
+  that holds a standing team task, a team's coordinator, where it is. A restart
+  would end its wake-up timers and background agents without telling it. Its
+  owner's switch still moves it, and so does a usage-limit handover, which
+  names the stopped jobs to the agent.
+
 ## [2.7.0] — 2026-12-24
 
 ### Added

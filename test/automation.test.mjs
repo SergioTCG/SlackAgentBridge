@@ -6,6 +6,7 @@ import path from 'node:path'
 
 import {
   AutomationRequestError,
+  automationSetupBlockReason,
   createAutomationLifecycle,
   proveAutomationReleaseProcess,
   shouldFenceAutomationHook,
@@ -733,4 +734,28 @@ test('a first SessionStart from another folder still fails its automation', asyn
   f.state.channels[session.channel] = session.id
   assert.equal(f.lifecycle.correlateSessionStart(session), false)
   assert.equal(f.state.automations[f.request.externalKey].failure.code, 'session_cwd_mismatch')
+})
+
+test('only an automation still setting up keeps its session from moving accounts', () => {
+  const session = { id: 'native-1', channel: 'CWORK', tmux: 'sab-res-work' }
+  const settled = { status: 'active', sessionId: 'native-1', channelId: 'CWORK', tmux: 'sab-res-work', initialPrompt: '',
+    prompt: { status: 'team_task' }, collaborators: [], stop: { requestedAt: null } }
+  const reason = record => automationSetupBlockReason({ key: record }, session)
+  assert.equal(automationSetupBlockReason({}, session), null, 'a session no automation owns')
+  assert.equal(automationSetupBlockReason(undefined, session), null)
+  assert.equal(reason(settled), null, 'a fully set-up automation whose prompt went out as a team task')
+  assert.equal(reason({ ...settled, prompt: { status: 'delivered' }, collaborators: [{ status: 'ready' }] }), null)
+  for (const status of ['stopped', 'released']) assert.equal(reason({ ...settled, status }), null, `${status} owns nothing`)
+  const pending = {
+    launching: { ...settled, status: 'launching' },
+    'awaiting its session': { ...settled, status: 'awaiting_session' },
+    'stop asked for': { ...settled, stop: { requestedAt: '2026-01-01T00:00:00.000Z' } },
+    'another session in its terminal': { ...settled, sessionId: 'native-0' },
+    'another channel': { ...settled, channelId: 'COTHER' },
+    'prompt not yet injected': { ...settled, initialPrompt: 'Start the work.', prompt: { status: 'pending' } },
+    'prompt status unknown': { ...settled, prompt: undefined },
+    'a collaborator not ready': { ...settled, collaborators: [{ status: 'ready' }, { status: 'pending' }] },
+    'no collaborator list': { ...settled, collaborators: undefined },
+  }
+  for (const [label, record] of Object.entries(pending)) assert.equal(reason(record), 'automation setup in progress', label)
 })

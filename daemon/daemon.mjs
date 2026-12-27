@@ -85,7 +85,7 @@ import {
   readInstructionProposal, sanitizedAuxiliaryEnv, validateInstructionPatch, validateInstructionResult,
   writeInstructionProposal,
 } from './instructions.mjs'
-import { automationOwnsSession, createAutomationLifecycle, proveAutomationReleaseProcess, shouldFenceAutomationHook, waitForProviderInput } from './automation.mjs'
+import { automationOwnsSession, automationSetupBlockReason, createAutomationLifecycle, proveAutomationReleaseProcess, shouldFenceAutomationHook, waitForProviderInput } from './automation.mjs'
 import { handleAutomationHttp } from './automation-http.mjs'
 import {
   automationSetupPending, bootstrapTaskHold, createAutomationTeamBootstrap, detachAutomationTeams,
@@ -435,6 +435,10 @@ const accountPools = createAccountPoolRuntime({
   nativeLoginIdentity: async () => readNativeClaudeIdentity(),
   probeLaunch: account => probeClaudeLaunch(account),
   holdsWork: session => holdsUsageLimitWork(session, { automationOwned: ownsAutomationRecord(session) }),
+  // A coordinator's standing team task keeps wake-up timers and background
+  // agents that a restart ends without telling it. Only its owner's switch or
+  // a usage-limit handover, which names the stopped jobs, moves it.
+  automaticMoveBlockReason: session => session.teamStandingTaskId ? 'standing team task' : null,
   // An owner's switch takes the usage-limit path only for a turn visibly
   // stopped at the limit: a pause marker, or the limit notice as its pane's latest output.
   atUsageLimit: async session => Boolean(session.pid && pidAlive(session.pid) && session.tmux) && (Boolean(session.usageLimitPause) ||
@@ -7422,13 +7426,16 @@ function accountPoolBlockReason(session, reserved = false, taskMaintenance = nul
   if (taskMaintenance) assertTaskMaintenance(state, session, taskMaintenance)
   if (taskMaintenance && pendingBySid.get(session.id)?.length) return 'queued input'
   const subject = taskMaintenance ? { ...session, teamActiveTaskId: null } : session
-  return bulkUpdateBlockReason(subject, { ...context, automations: state.automations }) ||
+  // A fully set-up automation's session moves like any other; one still
+  // setting up does not move at all.
+  return automationSetupBlockReason(state.automations, session) ||
+    bulkUpdateBlockReason(subject, { ...context, automations: {} }) ||
     (!(session.pid && pidAlive(session.pid)) ? 'provider is dormant' : null)
 }
 
 // A usage limit waives only the protections that exist for the held work
-// itself: its team task, its automation's ownership and the Claude turn the
-// limit already ended. Questions, permissions, provider switches, other
+// itself: its team task and the Claude turn the limit already ended.
+// Questions, permissions, provider switches, automation setup, other
 // maintenance, private turns and in-flight team deliveries still block.
 // The pane shows a turn a usage limit ended and nothing newer: 'menu' while
 // Claude's chooser is open, otherwise 'ended'. A Codex notice counts only on an
@@ -7443,10 +7450,8 @@ async function usageLimitBlockReason(session, taskMaintenance = null, { reserved
   if (!['claude', 'codex'].includes(provider) || !session.tmux || !(session.pid && pidAlive(session.pid))) return 'provider is dormant'
   if (taskMaintenance) assertTaskMaintenance(state, session, taskMaintenance)
   else if (session.teamActiveTaskId || session.teamStandingTaskId) return 'team task checkpoint unavailable'
-  const automation = Object.values(state.automations || {}).find(record => automationOwnsSession(record, session))
-  if (automation && (automation.status !== 'active' || automation.stop?.requestedAt || automation.sessionId !== session.id ||
-      automation.channelId !== session.channel || automation.initialPrompt || !['delivered', 'team_task'].includes(automation.prompt?.status) ||
-      !automation.collaborators?.every(item => item.status === 'ready'))) return 'automation setup in progress'
+  const setup = automationSetupBlockReason(state.automations, session)
+  if (setup) return setup
   if (Object.values(state.teamTasks || {}).some(task => task.targetSessionId === session.id &&
       (task.messages || []).some(message => teamMessageDeliveries.has(message.id)))) return 'team message delivery in progress'
   const context = bulkUpdateContext()

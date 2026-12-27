@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { automationOwnsSession } from '../daemon/automation.mjs'
+import { automationOwnsSession, automationSetupBlockReason } from '../daemon/automation.mjs'
 import { claudeUsageLimitSurface } from '../daemon/claude-terminal.mjs'
 import { codexUsageLimitSurface } from '../daemon/codex-terminal.mjs'
 import { providerOf, targetStartupState } from '../daemon/providers.mjs'
@@ -163,7 +163,7 @@ test('the limit banner lifts a stale Claude poller\'s busy hold and marks the pa
   assert.ok(sources.every(Boolean))
   let pane = LIMIT_BANNER_PANE
   const session = { id: 'worker', channel: 'CWORK', tmux: 'sab-worker', pid: 4242, teamActiveTaskId: 'task' }
-  const deps = { automationOwnsSession, bulkUpdateBlockReason, claudeUsageLimitSurface, codexUsageLimitSurface, holdsUsageLimitWork,
+  const deps = { automationOwnsSession, automationSetupBlockReason, bulkUpdateBlockReason, claudeUsageLimitSurface, codexUsageLimitSurface, holdsUsageLimitWork,
     providerOf, targetStartupState, pidAlive: pid => pid === 4242, tmuxCapture: async () => pane, assertTaskMaintenance: () => {},
     state: { automations: {}, teamTasks: {} }, teamMessageDeliveries: new Map(), ownsAutomationRecord: () => false, saveState: () => {},
     bulkUpdateContext: () => ({ busySessionIds: new Set(['worker']), questionSessionIds: new Set(), pendingPermissionChannels: new Set(),
@@ -187,6 +187,38 @@ test('the limit banner lifts a stale Claude poller\'s busy hold and marks the pa
   assert.equal(await usageLimitBlockReason(session, maintenance), 'turn in progress', 'without the banner the poller still holds it')
   assert.equal(await markSessionLimitPause(session, 'account'), false)
   assert.equal(session.usageLimitPause, undefined)
+})
+
+test("a fully set-up automation's session moves accounts like any other; one still setting up does not", () => {
+  const source = /\nfunction accountPoolBlockReason\([\s\S]*?\n\}\n/.exec(daemon)?.[0] || ''
+  assert.ok(source)
+  const idle = () => ({ busySessionIds: new Set(), questionSessionIds: new Set(), pendingPermissionChannels: new Set(),
+    transitionChannels: new Set(), internalSessionIds: new Set(), restartingSessionIds: new Set(), wakingSessionIds: new Set(),
+    pausedSessionIds: new Set() })
+  let context = idle
+  const automations = {}
+  const deps = { automationSetupBlockReason, bulkUpdateBlockReason, assertTaskMaintenance: () => {}, pendingBySid: new Map(),
+    pidAlive: pid => pid === 4242, state: { automations }, bulkUpdateContext: () => context() }
+  const accountPoolBlockReason = new Function('deps', `const { ${Object.keys(deps).join(', ')} } = deps\n${source}\nreturn accountPoolBlockReason`)(deps)
+  const session = { id: 'worker', channel: 'CWORK', tmux: 'sab-res-worker', pid: 4242 }
+  assert.equal(accountPoolBlockReason(session), null, 'no automation')
+  automations.key = { status: 'active', sessionId: 'worker', channelId: 'CWORK', tmux: 'sab-res-worker', initialPrompt: '',
+    prompt: { status: 'team_task' }, collaborators: [], stop: { requestedAt: null } }
+  assert.equal(accountPoolBlockReason(session), null, 'a fully set-up automation no longer blocks the move')
+  context = () => ({ ...idle(), busySessionIds: new Set(['worker']) })
+  assert.equal(accountPoolBlockReason(session), 'turn in progress', 'the ordinary safe-boundary rules still apply')
+  context = idle
+  automations.key.initialPrompt = 'Start the work.'
+  automations.key.prompt = { status: 'pending' }
+  assert.equal(accountPoolBlockReason(session), 'automation setup in progress')
+  automations.key.status = 'released'
+  assert.equal(accountPoolBlockReason(session), null, 'a released automation owns nothing')
+  assert.equal(accountPoolBlockReason({ ...session, pid: 1 }), 'provider is dormant')
+  // The usage-limit handover asks the same question.
+  const usageLimit = /async function usageLimitBlockReason\([\s\S]*?\n\}\n/.exec(daemon)?.[0] || ''
+  assert.match(usageLimit, /automationSetupBlockReason\(state\.automations, session\)/)
+  // A coordinator's standing team task moves only on its owner's switch or at a usage limit.
+  assert.match(daemon, /automaticMoveBlockReason: session => session\.teamStandingTaskId \? 'standing team task' : null,/)
 })
 
 test('interactive actions are owner-only and revalidate exact authoritative bindings', () => {
