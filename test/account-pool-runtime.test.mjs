@@ -225,6 +225,29 @@ test('an automatic move that works, also after one rejection, says nothing in it
   assert.deepEqual(f.notices, [])
 })
 
+test('an automatic move leaves a coordinator with a standing team task where it is; its owner can still move it', async () => {
+  let time = now
+  const logs = []
+  const f = setup({ mode: 'auto', now: () => time, log: (...args) => logs.push(args.join(' ')),
+    automaticMoveBlockReason: s => s.teamStandingTaskId ? 'standing team task' : null,
+    readQuota: async account => normalizeQuotaObservation({ provider: 'claude', observedAt: time, identity: { email: account.email, principalId: account.id },
+      quota: { five_hour: { utilization: account.key === 'primary' ? 89 : 10, resets_at: new Date(time + 3600000).toISOString() } } }) })
+  f.other.pid = null
+  await f.runtime.switchAccount(f.session, 'second', { requestId: 'prove-outward' })
+  await f.runtime.switchAccount(f.session, 'primary', { requestId: 'prove-return' })
+  const restarts = () => f.events.filter(e => e.restart).length, before = restarts()
+  f.session.teamStandingTaskId = 'task-standing'
+  await f.runtime.tick()
+  time += 60000
+  await f.runtime.tick()
+  assert.equal(restarts(), before, 'the reservation estimate is exhausted, yet nothing moved')
+  assert.equal(f.runtime.status('CMINE').currentAccount.key, 'primary')
+  assert.deepEqual(logs.filter(line => line.startsWith('automatic move waiting')), ['automatic move waiting CMINE standing team task'], 'logged once')
+  await f.runtime.switchAccount(f.session, 'second', { requestId: 'owner-choice' })
+  assert.equal(f.session.account, 'second', "the owner's own switch still moves it")
+  assert.equal(restarts(), before + 1)
+})
+
 const UNCERTAIN = '⚠️ SAB was moving this session to another account and could not confirm that it resumed. ' +
   'It will not try again by itself: choose an account here with /sab-account, then send a message if the session is asleep.'
 

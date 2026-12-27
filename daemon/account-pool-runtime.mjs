@@ -181,6 +181,9 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
   nativeLoginIdentity = async () => null,
   // Whether the session holds work a usage-limit move must protect: a team task or turn, or an automation.
   holdsWork = session => Boolean(session?.teamActiveTaskId || session?.teamStandingTaskId || session?.teamTurn),
+  // Why an automatic move away from an account that still works leaves this session be, beyond the
+  // safe-boundary rules; null lets it move. An owner's switch and a usage-limit handover ignore it.
+  automaticMoveBlockReason = () => null,
 }) {
   mode = accountPoolMode(mode)
   const enabled = mode !== 'off', enforcing = ['manual', 'auto'].includes(mode), flights = new Map(), switching = new Set()
@@ -999,6 +1002,14 @@ export function createAccountPoolRuntime({ state, mode = 'off', readRegistry, pe
         if (blocked && !usageLimit) continue
         const draining = source.lifecycle === 'draining' || info.group.drainingMembers.includes(source.id)
         if (!quotaExhausted && !draining && ready.decision.reason !== 'preferred-recovered') continue
+        const held = !usageLimit && automaticMoveBlockReason(session)
+        if (held) {
+          if (delayedMoves.get(session.channel) !== held) {
+            delayedMoves.set(session.channel, held)
+            log('automatic move waiting', session.channel, held)
+          }
+          continue
+        }
         // A rejection left the provider untouched. Do not announce another
         // attempt, and keep another receipt, on every tick.
         if (last?.automatic && last.phase === 'rejected' && last.sessionId === session.id && now() - last.at < automaticRetryDelay(last)) {

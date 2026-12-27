@@ -26,6 +26,20 @@ const TERMINAL_STATUSES = new Set(['stopped', 'released'])
 export const automationOwnsSession = (record, session) => Boolean(record && !TERMINAL_STATUSES.has(record.status) &&
   (record.sessionId === session.id || session.tmux && record.tmux === session.tmux))
 
+// An account move restarts a session the way a resume does, and the owning
+// automation follows it to the new terminal. So only an automation still
+// setting up blocks the move. Setup is done once the automation is active on
+// this exact session and channel, its prompt was delivered or handed over as a
+// team task, no stop was asked for and every collaborator is ready.
+export function automationSetupBlockReason(automations, session) {
+  const record = Object.values(automations || {}).find(item => automationOwnsSession(item, session))
+  if (!record) return null
+  const settled = record.status === 'active' && !record.stop?.requestedAt && record.sessionId === session.id &&
+    record.channelId === session.channel && !record.initialPrompt && ['delivered', 'team_task'].includes(record.prompt?.status) &&
+    Array.isArray(record.collaborators) && record.collaborators.every(item => item.status === 'ready')
+  return settled ? null : 'automation setup in progress'
+}
+
 export async function proveAutomationReleaseProcess(session, { pidAlive, isTmuxAlive, validProviderRootClaim }) {
   const { pid, tmux } = session
   return Boolean(pid && tmux && pidAlive(pid) && await isTmuxAlive(tmux) &&

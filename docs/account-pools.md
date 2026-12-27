@@ -427,6 +427,11 @@ alone are not quota-exhaustion evidence and cannot trigger rotation. Preferred
 switch-back requires a fresh post-reset sample, at least 20 percentage points
 of benefit, and a 15-minute cooldown. An automatic move also needs fresh
 evidence that the target account's login starts (see *Launch checks* below).
+An automatic move away from an account that still works leaves a session that
+holds a standing team task, a team's coordinator, where it is. A restart would
+end its wake-up timers and background agents without telling it. Its owner's
+switch moves it, and so does a usage-limit handover, which names the stopped
+jobs to the agent.
 It needs no earlier move between that exact pair of accounts, and a registry
 edit does not reset anything. No global login files are swapped behind live
 processes.
@@ -439,9 +444,12 @@ before new-channel prompts, automation initial prompts, queued input, and
 provider-switch handoff transfer. Shadow mode does not enforce these routes or
 clear the legacy launch environment.
 
-Active turns, delegated team work, questions, permissions, automation-owned
-sessions, private maintenance, provider switches, dormant sessions, and another
-restart are not eligible, except as described under usage-limit handover below. Neither is a Claude session that has not received its
+Active turns, delegated team work, questions, permissions, sessions whose
+automation is still setting up, private maintenance, provider switches, dormant
+sessions, and another restart are not eligible, except as described under
+usage-limit handover below. A session that a fully set-up automation owns is
+eligible like any other, because the automation follows it to the replacement
+terminal. Neither is a Claude session that has not received its
 first prompt: Claude writes no conversation until then, so `--resume` would
 exit at once. An input-fenced restart is journaled before teardown
 and rechecks authority/idleness after its Slack notice. The exact provider-root
@@ -543,7 +551,6 @@ the protections that exist for the held work itself:
 
 - its team task, either a standing coordinator task or a running or reported
   delegated task;
-- the ownership of a fully set-up automation;
 - the turn the limit ended. Claude can leave a poller that never saw a spinner,
   but the pane shows the limit notice as its latest output. A row that only
   reports background work, and the list of agents under the input box, are not
@@ -858,7 +865,9 @@ exception never creates automatic rotation proof. Normal/bulk updates and
 automatic selection still exclude reserved workers. Decline any native quota
 chooser without enabling credits before requesting maintenance.
 
-A completed automation bootstrap must first relinquish ownership using
+A fully set-up automation needs no release before this switch: it follows its
+session to the replacement terminal. An automation still setting up keeps its
+session where it is. To hand a completed bootstrap's session over for good, use
 `sab automation release EXTERNAL_KEY --session NATIVE_ID --channel CHANNEL_ID
 --tmux EXACT_TMUX --request-id ID`. This operation preserves the original
 external-key receipt, session, whitelist and one-time prompt claim; it does
