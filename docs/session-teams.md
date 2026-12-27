@@ -260,6 +260,42 @@ exact native session. SAB never resurrects a session without one. Wakes are
 rate-limited to one per worker every two minutes, and are announced in both
 channels.
 
+### Moving sessions between accounts
+
+When the owner sets `CCS_TEAM_ACCOUNT_MOVES=1` and account pools run in
+`manual` or `auto` mode, a coordinator can ask for the move `/sab-account`
+makes for the owner: one session of the team it coordinates, or its own, to a
+named account.
+
+```bash
+sab team move-account --to WORKER_ALIAS --account ACCOUNT
+sab team move-account --self --account ACCOUNT
+sab team account-moves --json
+```
+
+Only an authorized coordinator turn may ask, as for task control: an owner,
+delegated-task or authorized automatic-continuation turn, never a
+collaborator's. `ACCOUNT` is anything `/sab-account` accepts (an email, a stable
+account ID or key, or an alias) and must be permitted in that session's channel
+group; SAB checks that before it accepts the request. The move then waits for
+the session's next safe boundary under the same rules as the owner's own
+switch: a worker with a turn, delegated task, question, permission or message
+in flight moves only once it is idle. A coordinator can therefore queue its own
+move from inside its turn, and it happens after that turn ends. A request
+lapses after six hours, and a newer request for the same session replaces a
+waiting one. As with `/sab-account`, the restart ends the moved session's
+wake-up timers and background agents without telling it, so move a sub-team
+coordinator while it has none running.
+
+Every request is posted in the owner's control channel, and so is its outcome:
+the switch's own lines when the move completes, as for `/sab-account`, or a
+line saying the request lapsed, no longer applied or failed. Nothing is posted
+in the coordinator's channel. `sab team account-moves` lists the team's
+requests: `pending` with the reason it waits, `moved`, `selected` (a dormant
+session takes the account at its next resume), `unchanged`, `expired` or
+`failed`. A switch rejected before teardown is tried again after ten minutes,
+at most three times. A switch that may not have resumed is never repeated.
+
 For a standing task, SAB itself wakes the dormant worker once per pending
 coordinator follow-up, so a sub-team coordinator stays reachable. Exclusive
 tasks keep their historical behaviour: only the owner or an explicit `sab team
@@ -384,6 +420,7 @@ sab team mode draining
 sab team mode active
 sab team schedule --every 15m --note 'Check CI'
 sab team wake --to WORKER_ALIAS
+sab team move-account --to WORKER_ALIAS --account ACCOUNT
 sab team tree --json
 sab team send-file --to WORKER_ALIAS --message 'Inspect these.' -- report.pdf
 sab team send-file --task TASK_ID --message 'Interim artifact.' -- result.json

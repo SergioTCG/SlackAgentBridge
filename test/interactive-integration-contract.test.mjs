@@ -221,6 +221,16 @@ test("a fully set-up automation's session moves accounts like any other; one sti
   assert.match(daemon, /automaticMoveBlockReason: session => session\.teamStandingTaskId \? 'standing team task' : null,/)
 })
 
+test("a coordinator's account move is opt-in, needs an authorized coordinator turn and runs as the owner's switch", () => {
+  assert.match(daemon, /enabled: accountPools\.enforcing && process\.env\.CCS_TEAM_ACCOUNT_MOVES === '1',/)
+  assert.match(daemon, /ownerSwitch: \(session, selector, options\) => accountPools\.ownerSwitch\(session, selector, options\),/)
+  const move = /async moveAccount\(caller, request\) \{([\s\S]*?)\n {2}\},/.exec(daemon)?.[1] || ''
+  const authority = move.indexOf('assertCoordinatorTaskControl(session, coordinatorAuthority(team))')
+  assert.ok(move.includes('requireCoordinatedTeam(session, request.team)'))
+  assert.ok(authority > 0 && authority < move.indexOf('teamAccountMoves.request('), 'authority is checked before anything is recorded')
+  assert.match(daemon, /if \(teamAccountMoves\.enabled\) \{\n\s+setInterval\(\(\) => teamAccountMoves\.run\(\)/)
+})
+
 test('interactive actions are owner-only and revalidate exact authoritative bindings', () => {
   const handler = /async function handleSocketInteractive\(\{ body \}\) \{([\s\S]*?)\n\}\n\nconst socketCoordinator/.exec(daemon)?.[1] || ''
   assert.match(handler, /body\?\.user\?\.id !== USER/)

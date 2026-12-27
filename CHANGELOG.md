@@ -6,6 +6,20 @@ Notable changes to this project. Format based on
 
 ## [Unreleased]
 
+### Added
+
+- `sab team move-account` lets a team coordinator ask for the account move that
+  `/sab-account` makes for the owner: one session of the team it coordinates,
+  or its own, to a named account. The owner turns it on with
+  `CCS_TEAM_ACCOUNT_MOVES=1`; without it the command is refused. Only an
+  authorized coordinator turn may ask. SAB checks that the account may serve
+  that channel, then waits for the session's next safe boundary, the same as
+  for the owner's own switch, so a coordinator can queue its own move from
+  inside its turn. A request lapses after six hours. Each request is posted in
+  the control channel, and so is its outcome: the switch's own lines when it
+  completes, or a line saying it lapsed, no longer applied or failed.
+  `sab team account-moves` lists the team's requests and their status.
+
 ### Changed
 
 - A session that a fully set-up automation owns now moves between accounts like

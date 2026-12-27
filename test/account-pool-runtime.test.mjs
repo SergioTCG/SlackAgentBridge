@@ -248,6 +248,19 @@ test('an automatic move leaves a coordinator with a standing team task where it 
   assert.equal(restarts(), before + 1)
 })
 
+test('a preview names the account a switch would use for this channel, or refuses as the switch would', () => {
+  const f = setup()
+  const chosen = f.runtime.preview(f.session, 'second')
+  assert.deepEqual(Object.keys(chosen), ['id', 'email'])
+  assert.equal(chosen.email, 'secondary@example.test')
+  assert.deepEqual(f.runtime.preview(f.session, 'secondary@example.test'), chosen, 'by alias or by email, the same account')
+  assert.throws(() => f.runtime.preview(f.session, 'client'), /account_outside_group/)
+  assert.throws(() => f.runtime.preview(f.session, 'nobody'), /unknown_account/)
+  assert.throws(() => f.runtime.preview({ ...f.session }, 'second'), /stale_account_session/, 'only the authoritative session')
+  assert.equal(f.events.length, 0, 'a preview changes nothing')
+  assert.throws(() => setup({ mode: 'off' }).runtime.preview(f.session, 'second'), /account_pool_read_only/)
+})
+
 const UNCERTAIN = '⚠️ SAB was moving this session to another account and could not confirm that it resumed. ' +
   'It will not try again by itself: choose an account here with /sab-account, then send a message if the session is asleep.'
 
