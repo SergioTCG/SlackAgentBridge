@@ -65,8 +65,8 @@ export async function refreshInactiveClaudeProfile({ configDir, profile, isInact
   const existing = await read()
   if (!Number.isFinite(existing.expiresAt)) fail()
   if (existing.expiresAt > now() + 60000) return existing
-  // No primary/default credential refresh and no live profile refresh. Native
-  // running processes own their own rotating tokens; SAB never races them.
+  // No live profile refresh. Running processes own their own rotating tokens;
+  // SAB never races them.
   if (!await isInactive(profile)) fail()
   // Only a login that Claude emptied after the provider refused it keeps the
   // lease. Anything else releases it, and the next reading tries again: Claude
@@ -86,15 +86,36 @@ export async function refreshInactiveClaudeProfile({ configDir, profile, isInact
   }, { purpose: 'renewal', retainOnFailure: error => error?.message === 'account_needs_login' })
 }
 
+// The Mac's own login, Claude's default with no config directory, is renewed
+// the same way once no session runs on it. Otherwise an account whose only
+// login it is drops out of the pool once its access token expires unused, and
+// nothing moves onto it again. Claude renews under its own lock, which also
+// covers a Claude the owner runs outside the bridge. There is no lease: the
+// owner signs this login in again outside SAB, so a kept lease could never be
+// released. A login the provider refused is one Claude emptied, and an emptied
+// login is never renewed again: it reads needs-login until that sign-in.
+export async function refreshInactiveNativeClaudeLogin({ isInactive, env = process.env, execCredential = execute, now = Date.now,
+  readOAuth = readClaudeOAuth, spawnClaude = spawn, wait = sleep } = {}) {
+  const existing = await readOAuth({ env, execCredential })
+  if (!Number.isFinite(existing.expiresAt) || existing.expiresAt > now() + 60000) return existing
+  // Sessions running on it renew it themselves; SAB never races them.
+  if (!await isInactive()) fail()
+  const result = await renewClaudeLogin({ directory: null, before: existing, env, execCredential, now, readOAuth, spawnClaude, wait })
+  if (result.outcome === 'renewed') return result.login
+  if (result.outcome === 'refused') throw profileNeedsLogin('rejected')
+  throw new Error('account_renewal_unconfirmed')
+}
+
 // One renewal by Claude itself. The caller holds the profile's lease, and
-// `before` is the expired login it read under it. The outcome is `renewed`
-// (with the new login), `refused` (Claude emptied the login after the provider
-// refused it), or `unconfirmed`.
+// `before` is the expired login it read under it. `directory: null` is the
+// Mac's own login: Claude starts with no config directory, in ~/.claude. The
+// outcome is `renewed` (with the new login), `refused` (Claude emptied the
+// login after the provider refused it), or `unconfirmed`.
 export async function renewClaudeLogin({ directory, before, env = process.env, execCredential = execute, now = Date.now,
   readOAuth = readClaudeOAuth, spawnClaude = spawn, wait = sleep }) {
   if (!secret(before?.refreshToken)) fail()
   const childEnv = Object.fromEntries(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG'].filter(k => env[k]).map(k => [k, env[k]]))
-  Object.assign(childEnv, { CLAUDE_CONFIG_DIR: directory, DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' })
+  Object.assign(childEnv, { ...(directory ? { CLAUDE_CONFIG_DIR: directory } : {}), DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' })
   const outcome = async () => {
     let record
     try { record = await readOAuth({ directory, env, execCredential, requireToken: false }) } catch { return 'unchanged' }
@@ -105,7 +126,7 @@ export async function renewClaudeLogin({ directory, before, env = process.env, e
   // and waits for a message that never comes. (Plain `-p` gives up on an empty
   // input after three seconds.) No MCP servers, no saved session, and none of
   // the bridge's identity, so its hooks stay silent.
-  const run = await startClaude(spawnClaude, { cwd: directory, env: childEnv })
+  const run = await startClaude(spawnClaude, { cwd: directory || path.join(env.HOME || os.homedir(), '.claude'), env: childEnv })
   let result = 'unchanged'
   try {
     const deadline = now() + RENEWAL_WAIT_MS

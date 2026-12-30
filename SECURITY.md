@@ -551,11 +551,16 @@ The sampler inherits no bridge, Slack, tmux, tool, or native session authority,
 starts no conversation, and spends no inference tokens. Its URLs/methods are
 fixed. The ordinary Codex probe receives only an access token over stdin, never
 a refresh token. Claude Keychain output is captured privately. Native diagnostics
-and HTTP bodies are bounded/redacted. Only isolated inactive profiles may run
-native refresh under a private exclusive launch-fencing lease. The Claude
+and HTTP bodies are bounded/redacted. Only isolated inactive profiles, and the
+Mac's own Claude login while no session runs on it, may run native refresh.
+Profiles do so under a private exclusive launch-fencing lease. The Mac's own
+login relies on Claude's own lock, because its sign-in happens outside SAB and
+could never release a kept lease; Claude empties it when the provider refuses,
+and SAB never renews an emptied login. The Claude
 refresh token is passed privately in the documented provisioning environment,
 never argv, Slack, ordinary state, or logs; Codex reads its own profile store.
-SAB never refreshes the default machine login or a live profile. Ambiguous
+SAB never refreshes a live profile, a Mac login that a session runs on, or the
+default Codex login. Ambiguous
 refreshes retain a lease instead of retrying potentially rotated credentials.
 Unavailable credentials cannot borrow another login's quota.
 

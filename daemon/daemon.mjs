@@ -102,7 +102,7 @@ import { readAccountIdentity, readAccountQuota, verifyClaudeLaunchIdentity } fro
 import { claudeLoginState } from './account-claude-auth.mjs'
 import { accountRegistryDigest } from './account-registry.mjs'
 import { readAccountRegistry, readPrivateAccountFile, manageAccountRegistry } from './account-registry-store.mjs'
-import { accountCredentialReference, claudeNativeConfigFile, claudeProfileHome, seedClaudeFirstRunState } from './account-profiles.mjs'
+import { accountCredentialReference, claudeNativeConfigFile, claudeProfileHome, seedClaudeFirstRunState, sessionOnClaudeLogin } from './account-profiles.mjs'
 import { assertTaskMaintenance, taskMaintenancePending, taskMaintenanceClaimAllowed, proveIdleTaskProcessTree } from './account-task-maintenance.mjs'
 import { handleTeamHttp } from './team-http.mjs'
 import { startEventLoopWatch } from './event-loop-watch.mjs'
@@ -235,7 +235,10 @@ const CLAUDE_LAUNCH_BLOCKERS = [
   ['chrome', /Claude in Chrome extension detected/i],
   ['permissions', /Bypass Permissions mode[\s\S]*Yes, I accept/i],
 ]
-const probingProfiles = new Set() // Claude profiles a launch check is using: renewals wait
+// Claude logins a launch check is using, by profile name or MAC_LOGIN for the
+// Mac's own login: renewals wait.
+const probingProfiles = new Set()
+const MAC_LOGIN = Symbol('mac-login')
 async function probeClaudeLaunch(account) {
   const ref = accountCredentialReference(account)
   if (account.provider !== 'claude' || !['claude-profile', 'native-default'].includes(ref?.kind)) return { ok: false, reason: 'failed' }
@@ -252,7 +255,8 @@ async function probeClaudeLaunch(account) {
     LANG: process.env.LANG || 'en_US.UTF-8', TERM: 'xterm-256color', DISABLE_AUTOUPDATER: '1',
     ...(process.env.USER ? { USER: process.env.USER } : {}), ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
     ...(directory ? { CLAUDE_CONFIG_DIR: directory } : {}) }
-  if (directory) probingProfiles.add(ref.profile)
+  const probing = directory ? ref.profile : MAC_LOGIN
+  probingProfiles.add(probing)
   try {
     try {
       await execFile('tmux', ['new-session', '-d', '-s', name, '-x', '200', '-y', '50', '-c', cwd, 'env', '-i',
@@ -287,7 +291,7 @@ async function probeClaudeLaunch(account) {
     return { ok: false, reason: 'timeout' }
   } finally {
     await execFile('tmux', ['kill-session', '-t', name], { timeout: 5000 }).catch(() => {})
-    if (directory) probingProfiles.delete(ref.profile)
+    probingProfiles.delete(probing)
   }
 }
 // Only SAB's launch check names terminals ccs-probe-*. One a daemon restart cut
@@ -330,10 +334,11 @@ const accountPools = createAccountPoolRuntime({
   writeRegistry: (input, usage) => manageAccountRegistry(CONFIG_DIR, input, {
     usage, legacyAccounts: readPrivateAccountFile(path.join(CONFIG_DIR, 'accounts'), { missing: '' }),
   }),
+  // `profile: null` asks about the Mac's own Claude login.
   readQuota: account => readAccountQuota(account, { configDir: CONFIG_DIR, isProfileInactive: async (provider, profile) => {
-    if (provider === 'claude' && probingProfiles.has(profile)) return false
+    if (provider === 'claude' && probingProfiles.has(profile ?? MAC_LOGIN)) return false
     for (const candidate of Object.values(state.sessions || {})) {
-      if (providerOf(candidate) !== provider || candidate.account !== profile || provider === 'claude' && candidate.accountKind !== 'claude-profile') continue
+      if (providerOf(candidate) !== provider || (provider === 'claude' ? !sessionOnClaudeLogin(candidate, profile) : candidate.account !== profile)) continue
       if (candidate.pid && pidAlive(candidate.pid) || candidate.tmux && await tmuxAlive(candidate.tmux)) return false
     }
     return true

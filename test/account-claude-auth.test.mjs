@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { readClaudeOAuth, refreshInactiveClaudeProfile, verifyClaudeProfileSignIn, claudeLoginState } from '../daemon/account-claude-auth.mjs'
+import { readClaudeOAuth, refreshInactiveClaudeProfile, refreshInactiveNativeClaudeLogin, verifyClaudeProfileSignIn, claudeLoginState } from '../daemon/account-claude-auth.mjs'
 import { prepareClaudeProfile } from '../daemon/account-profiles.mjs'
 
 // A fake `claude`: records how it was started, and lets each test decide what
@@ -157,6 +157,86 @@ test('a renewal that never reached Claude spends nothing and releases its lease'
       spawnClaude: missing.spawnClaude }), /credential_unavailable/)
     assert.equal(missing.runs.length, 1)
     assert.equal(fs.existsSync(lease), false)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+function nativeFixture(prefix) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  const nativeHome = path.join(root, '.claude'); fs.mkdirSync(nativeHome)
+  return { root, nativeHome }
+}
+
+test("the Mac's own login is renewed by Claude itself once no session runs on it, with no config directory and no lease", async () => {
+  const { root, nativeHome } = nativeFixture('sab-auth-native-')
+  try {
+    let login = expired
+    const directories = []
+    const claude = fakeClaude({ onStart: () => { login = renewed } })
+    const read = storedLogin(() => login)
+    const options = { ...testClock(), isInactive: async () => true, spawnClaude: claude.spawnClaude,
+      readOAuth: async request => { directories.push(request.directory ?? null); return read(request) },
+      env: { HOME: root, USER: 'fixture', PATH: '/usr/bin:/bin', CCS_BRIDGE: '1', SLACK_BOT_TOKEN: 'NO', ANTHROPIC_API_KEY: 'NO',
+        CLAUDE_CONFIG_DIR: path.join(root, 'elsewhere') } }
+    assert.equal((await refreshInactiveNativeClaudeLogin(options)).accessToken, 'NEW-PRIVATE')
+    assert.equal(claude.runs.length, 1)
+    const [run] = claude.runs
+    assert.deepEqual(run.args, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+      '--strict-mcp-config', '--no-session-persistence'])
+    assert.equal(run.options.cwd, nativeHome)
+    // Claude's default login: no config directory, no token, none of the bridge's identity.
+    assert.deepEqual(run.options.env, { HOME: root, USER: 'fixture', PATH: '/usr/bin:/bin',
+      DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' })
+    assert.ok(run.ended, 'its input is closed once the login is renewed')
+    assert.ok(directories.length > 0 && directories.every(directory => directory === null), 'only the Mac login is read')
+    assert.deepEqual(fs.readdirSync(nativeHome), [], 'no lease')
+    // A login that has not expired is returned as it is.
+    assert.equal((await refreshInactiveNativeClaudeLogin(options)).accessToken, 'NEW-PRIVATE')
+    assert.equal(claude.runs.length, 1)
+    // While a session runs on it, the login is left to that session.
+    login = expired
+    await assert.rejects(refreshInactiveNativeClaudeLogin({ ...options, isInactive: async () => false }), /credential_unavailable/)
+    assert.equal(claude.runs.length, 1)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test("a refused renewal of the Mac's own login reads needs-login, and Claude never starts on the emptied login", async () => {
+  const { root, nativeHome } = nativeFixture('sab-auth-native-refused-')
+  try {
+    let login = expired
+    const claude = fakeClaude({ onStart: () => { login = emptied } })
+    const options = { ...testClock(), isInactive: async () => true, readOAuth: storedLogin(() => login),
+      spawnClaude: claude.spawnClaude, env: { HOME: root, PATH: '/usr/bin:/bin' } }
+    await assert.rejects(refreshInactiveNativeClaudeLogin(options),
+      error => error.message === 'account_needs_login' && error.renewalFailure === 'rejected')
+    // The emptied login holds no token, so the next reading stops before Claude.
+    await assert.rejects(refreshInactiveNativeClaudeLogin(options), /credential_unavailable/)
+    assert.equal(claude.runs.length, 1)
+    assert.deepEqual(fs.readdirSync(nativeHome), [], 'no lease to release')
+    // The owner's sign-in, outside SAB, is all it takes.
+    login = renewed
+    assert.equal((await refreshInactiveNativeClaudeLogin(options)).accessToken, 'NEW-PRIVATE')
+    assert.equal(claude.runs.length, 1)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test("an unconfirmed renewal of the Mac's own login leaves nothing behind, so the next reading tries again", async () => {
+  const { root, nativeHome } = nativeFixture('sab-auth-native-unconfirmed-')
+  try {
+    const slow = fakeClaude()
+    const options = { isInactive: async () => true, readOAuth: storedLogin(() => expired), spawnClaude: slow.spawnClaude,
+      env: { HOME: root, PATH: '/usr/bin:/bin' } }
+    await assert.rejects(refreshInactiveNativeClaudeLogin({ ...options, ...testClock() }), /account_renewal_unconfirmed/)
+    await assert.rejects(refreshInactiveNativeClaudeLogin({ ...options, ...testClock() }), /account_renewal_unconfirmed/)
+    assert.equal(slow.runs.length, 2)
+    assert.ok(slow.runs.every(run => run.ended))
+    assert.deepEqual(fs.readdirSync(nativeHome), [])
+    // No refresh token, or no `claude` to start: nothing is spent.
+    await assert.rejects(refreshInactiveNativeClaudeLogin({ ...options, ...testClock(),
+      readOAuth: storedLogin(() => ({ ...expired, refreshToken: '' })) }), /credential_unavailable/)
+    assert.equal(slow.runs.length, 2)
+    const missing = fakeClaude({ startError: Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' }) })
+    await assert.rejects(refreshInactiveNativeClaudeLogin({ ...options, ...testClock(), spawnClaude: missing.spawnClaude }),
+      /credential_unavailable/)
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
 

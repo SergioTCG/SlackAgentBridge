@@ -9,7 +9,8 @@ import { compileAccountRegistry } from '../daemon/account-registry.mjs'
 import { stageAccountRegistry, readAccountRegistry } from '../daemon/account-registry-store.mjs'
 import { publicAccountRegistry } from '../daemon/account-registry.mjs'
 import { prepareCodexProfile, codexProfileHome, prepareClaudeProfile, claudeProfileHome, claudeKeychainService, withAccountProfileLease,
-  seedClaudeFirstRunState, claudeNativeConfigFile, recordProfileLeaseFailure, profileLeaseState, withProfileSignIn } from '../daemon/account-profiles.mjs'
+  seedClaudeFirstRunState, claudeNativeConfigFile, recordProfileLeaseFailure, profileLeaseState, withProfileSignIn,
+  sessionOnClaudeLogin } from '../daemon/account-profiles.mjs'
 
 test('explicit Codex profile enrollment shares native resources but never copies or links authentication', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-account-profile-'))
@@ -396,4 +397,17 @@ test('a login Claude emptied lets dormant sessions wait for a new sign-in, as th
     assert.equal(fs.existsSync(path.join(directory, '.sab-auth-operation')), false)
     assert.equal(JSON.parse(fs.readFileSync(credentials, 'utf8')).claudeAiOauth.accessToken, 'FAKE')
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test("a Claude session runs on its own profile, or on the Mac's own login when it has no account of its own", () => {
+  const onProfile = { account: 'second', accountKind: 'claude-profile' }
+  const onLegacy = { account: 'second', accountKind: 'legacy-claude' }
+  assert.equal(sessionOnClaudeLogin({}, null), true)
+  assert.equal(sessionOnClaudeLogin({ account: null }, null), true)
+  assert.equal(sessionOnClaudeLogin(onProfile, null), false)
+  assert.equal(sessionOnClaudeLogin(onLegacy, null), false)
+  assert.equal(sessionOnClaudeLogin(onProfile, 'second'), true)
+  assert.equal(sessionOnClaudeLogin(onProfile, 'third'), false)
+  assert.equal(sessionOnClaudeLogin(onLegacy, 'second'), false)
+  assert.equal(sessionOnClaudeLogin({}, 'second'), false)
 })
