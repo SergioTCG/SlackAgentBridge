@@ -214,3 +214,36 @@ test('sab team move-account names one session and an account; account-moves list
   }
   assert.equal(requests.length, 3, 'a malformed command sends nothing')
 })
+
+test('sab team compact names one session with optional instructions; compactions lists them', async t => {
+  const requests = []
+  const server = http.createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    requests.push({ method: req.method, url: req.url, body: body ? JSON.parse(body) : null })
+    res.setHeader('content-type', 'application/json')
+    if (req.url.startsWith('/team/compact?')) return res.end(JSON.stringify({ ok: true, compaction: { alias: 'builder', status: 'pending' } }))
+    if (req.url.startsWith('/team/compactions')) return res.end(JSON.stringify({ ok: true, compactions: [{ alias: 'builder', status: 'compacted' }] }))
+    res.writeHead(404); res.end(JSON.stringify({ ok: false }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const env = { ...process.env, NODE_ENV: 'test', SAB_TEAM_URL: `http://127.0.0.1:${server.address().port}`, CCS_BRIDGE: '1', CCS_TMUX: 'sab-test', CCS_PROVIDER: 'claude' }
+  const asked = await run(['compact', '--to', 'builder', '--instructions', 'Keep the open review items.', '--team', 'core', '--request-id', 'c1'], env)
+  assert.equal(asked.status, 0, asked.stderr)
+  assert.deepEqual(JSON.parse(asked.stdout), { alias: 'builder', status: 'pending' })
+  assert.equal((await run(['compact', '--self'], env)).status, 0)
+  const listed = await run(['compactions', '--team', 'core', '--json'], env)
+  assert.deepEqual(JSON.parse(listed.stdout), [{ alias: 'builder', status: 'compacted' }])
+  assert.deepEqual(requests.map(request => [request.method, request.url.split('?')[0], request.body]), [
+    ['POST', '/team/compact', { to: 'builder', instructions: 'Keep the open review items.', team: 'core', requestId: 'c1' }],
+    ['POST', '/team/compact', { self: true }],
+    ['GET', '/team/compactions', null]])
+  assert.match(requests[2].url, /^\/team\/compactions\?team=core&ppid=\d+&tmux=sab-test$/)
+  for (const args of [['compact'], ['compact', '--self', '--to', 'builder'], ['compact', '--to'],
+    ['compact', '--self', '--now'], ['compactions', '--all']]) {
+    const refused = await run(args, env)
+    assert.equal(refused.status, 2, args.join(' '))
+  }
+  assert.equal(requests.length, 3, 'a malformed command sends nothing')
+})

@@ -86,6 +86,8 @@ test('bulk update blockers cover interactive, transitional, managed, and restart
   assert.equal(bulkUpdateBlockReason({ ...base, teamActiveTaskId: 'task_one' }), 'delegated team task in progress')
   assert.equal(bulkUpdateBlockReason({ ...base, managed: { status: 'paused' } }), 'managed Pi work in progress')
   assert.equal(bulkUpdateBlockReason(base, { restartingSessionIds: new Set(['one']) }), 'session already restarting')
+  assert.equal(bulkUpdateBlockReason(base, { compactingSessionIds: new Set(['one']) }), 'compaction in progress')
+  assert.equal(bulkUpdateBlockReason(base, { compactingSessionIds: new Set(['two']) }), null)
 })
 
 test('provider binaries update once and every stopped session resumes even after update failure', async () => {

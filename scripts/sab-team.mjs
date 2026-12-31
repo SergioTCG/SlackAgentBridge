@@ -36,6 +36,8 @@ function usage(message = '') {
   sab team wake --to ALIAS [--team TEAM]
   sab team move-account (--to ALIAS | --self) --account ACCOUNT [--team TEAM] [--request-id ID]
   sab team account-moves [--team TEAM] [--json]
+  sab team compact (--to ALIAS | --self) [--instructions TEXT] [--team TEAM] [--request-id ID]
+  sab team compactions [--team TEAM] [--json]
   sab team tree [--json]
 
 Team identity and destinations are resolved by the bridge. These commands must
@@ -428,6 +430,25 @@ try {
       usage(`unknown account-moves option: ${args[i]}`)
     }
     output((await request(`/team/account-moves${team ? `?team=${encodeURIComponent(team)}` : ''}`)).moves)
+  } else if (command === 'compact') {
+    const body = {}
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '--self') { body.self = true; continue }
+      if (['--to', '--instructions', '--team', '--request-id'].includes(args[i])) {
+        body[{ '--to': 'to', '--instructions': 'instructions', '--team': 'team', '--request-id': 'requestId' }[args[i]]] = value(args, i, args[i]); i++; continue
+      }
+      usage(`unknown compact option: ${args[i]}`)
+    }
+    if (Boolean(body.self) === Boolean(body.to)) usage('compact requires exactly one of --to or --self')
+    output((await request('/team/compact', { method: 'POST', body })).compaction)
+  } else if (command === 'compactions') {
+    let team = null
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '--json') continue
+      if (args[i] === '--team') { team = value(args, i, args[i]); i++; continue }
+      usage(`unknown compactions option: ${args[i]}`)
+    }
+    output((await request(`/team/compactions${team ? `?team=${encodeURIComponent(team)}` : ''}`)).compactions)
   } else if (command === 'tree') {
     if (args.some(arg => arg !== '--json')) usage('tree accepts only --json')
     output((await request('/team/tree')).tree)

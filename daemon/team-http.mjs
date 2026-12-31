@@ -57,6 +57,7 @@ export async function handleTeamHttp(req, res, url, service) {
     '/team/checkpoint', '/team/complete', '/team/release', '/team/continue', '/team/cancel',
     '/team/replace', '/team/message', '/team/mode', '/team/schedule', '/team/schedules',
     '/team/unschedule', '/team/wake', '/team/tree', '/team/account-move', '/team/account-moves',
+    '/team/compact', '/team/compactions',
   ].includes(url.pathname) || taskMatch || mutationMatch
   if (!known) return false
   try {
@@ -171,6 +172,15 @@ export async function handleTeamHttp(req, res, url, service) {
     }
     if (url.pathname === '/team/account-moves' && req.method === 'GET') {
       sendJson(res, 200, { ok: true, moves: await service.accountMoves(caller, { team: url.searchParams.get('team') }) })
+      return true
+    }
+    // So is a compaction: accepted now, typed once the session is idle.
+    if (url.pathname === '/team/compact' && req.method === 'POST') {
+      sendJson(res, 202, { ok: true, ...(await service.compact(caller, await readJson(req))) })
+      return true
+    }
+    if (url.pathname === '/team/compactions' && req.method === 'GET') {
+      sendJson(res, 200, { ok: true, compactions: await service.compactions(caller, { team: url.searchParams.get('team') }) })
       return true
     }
     if (url.pathname === '/team/tree' && req.method === 'GET') {

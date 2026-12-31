@@ -19,6 +19,15 @@ Notable changes to this project. Format based on
   the control channel, and so is its outcome: the switch's own lines when it
   completes, or a line saying it lapsed, no longer applied or failed.
   `sab team account-moves` lists the team's requests and their status.
+- `sab team compact` lets a team coordinator have SAB compact the conversation
+  of a Claude session of the team it coordinates, or its own. SAB types Claude
+  Code's `/compact`, with optional one-line `--instructions`, once the session
+  is idle at an empty prompt with nothing pending, and fences the session until
+  Claude has finished: no task, coordinator message, restart, account move or
+  switch reaches it meanwhile. Only an authorized coordinator turn may ask, and
+  a request lapses after six hours. The outcome is posted in the session's
+  channel and in the coordinator's. `sab team compactions` lists the team's
+  requests. `CCS_TEAM_COMPACTIONS=0` turns the command off.
 
 ### Changed
 

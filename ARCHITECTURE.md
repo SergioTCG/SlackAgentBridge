@@ -91,6 +91,11 @@ them.
   `daemon/team-http.mjs` plus `scripts/sab-team.mjs` expose the loopback-only,
   JSON-safe agent mailbox. Slack membership administration, provider-turn
   reporting, and explicit task release remain in the sole daemon.
+- `daemon/team-compactions.mjs` queues a coordinator's requests to compact a
+  session of its team and fences that session while one runs.
+  `daemon/claude-compaction.mjs` is the Claude adapter: it builds the
+  `/compact` line, reads whether the input box holds typed text, and recognizes
+  the end from Claude's `compact` session start and transcript record.
 - `daemon/nodes.mjs` defines compatibility-safe execution-node identity and
   exact channel/session/node binding. `daemon/execution-nodes.mjs` is the
   execution boundary; the first adapter wraps existing local spawn and terminal

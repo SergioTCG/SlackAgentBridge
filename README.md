@@ -288,6 +288,7 @@ sab team wait --task TASK_ID --json
 sab team schedule --every 15m --note 'Check CI'
 sab team wake --to WORKER_ALIAS
 sab team move-account --to WORKER_ALIAS --account ACCOUNT
+sab team compact --to WORKER_ALIAS
 sab team tree --json
 sab automation create ...
 sab automation status EXTERNAL_KEY
@@ -523,6 +524,9 @@ is waiting. `sab team schedule --every 15m` registers a bounded timer wake, and
 sets `CCS_TEAM_ACCOUNT_MOVES=1`, `sab team move-account` lets a coordinator
 move a session of its team, or its own, to another account at that session's
 next safe boundary; every request is posted in the control channel.
+`sab team compact` has SAB type Claude Code's `/compact` into a Claude session
+of the coordinator's team, or its own, once that session is idle at an empty
+prompt, and posts the outcome in both channels.
 
 If an exact live Codex worker visibly returns to its idle prompt after a task
 but omits the completion hook, SAB records a warning-bearing turn report; it
@@ -788,6 +792,8 @@ with the same Socket Mode token.
 - Disable self-update: `CCS_AUTO_UPDATE=0`
 - Let team coordinators move their team's sessions between accounts:
   `CCS_TEAM_ACCOUNT_MOVES=1` (needs account pools in `manual` or `auto` mode)
+- Stop team coordinators from compacting their team's sessions:
+  `CCS_TEAM_COMPACTIONS=0`
 - Optional dockless Ghostty viewports: `CCS_GHOSTTY_HIDDEN=1`
 - Local API: loopback port `8877`; never proxy or expose it
 
