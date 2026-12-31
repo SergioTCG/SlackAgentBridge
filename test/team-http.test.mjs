@@ -172,6 +172,29 @@ test('team HTTP accepts a coordinator account move and lists its team moves', as
   assert.deepEqual(calls[0][1], { ppid: '123', tmux: 'sab-test', provider: 'codex' })
 })
 
+test('team HTTP accepts a coordinator compaction and lists its team compactions', async () => {
+  const calls = []
+  const service = {
+    compact: async (meta, body) => { calls.push(['compact', meta, body]); return { compaction: { alias: 'builder', status: 'pending' } } },
+    compactions: async (meta, query) => { calls.push(['compactions', meta, query]); return [{ alias: 'builder', status: 'compacted' }] },
+  }
+  await withServer(service, async base => {
+    let response = await fetch(`${base}/team/compact${caller}`, { method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ to: 'builder', requestId: 'c1' }) })
+    assert.equal(response.status, 202)
+    assert.deepEqual(await response.json(), { ok: true, compaction: { alias: 'builder', status: 'pending' } })
+    response = await fetch(`${base}/team/compactions${caller}&team=core`, { headers })
+    assert.deepEqual(await response.json(), { ok: true, compactions: [{ alias: 'builder', status: 'compacted' }] })
+    response = await fetch(`${base}/team/compact${caller}`, { method: 'POST', headers, body: '{}' })
+    assert.equal(response.status, 415, 'a compaction request must be JSON')
+    response = await fetch(`${base}/team/compact${caller}`, { headers })
+    assert.equal(response.status, 405)
+  })
+  assert.deepEqual(calls.map(call => [call[0], call[2]]), [
+    ['compact', { to: 'builder', requestId: 'c1' }], ['compactions', { team: 'core' }]])
+  assert.deepEqual(calls[0][1], { ppid: '123', tmux: 'sab-test', provider: 'codex' })
+})
+
 test('team HTTP rejects browser origins, non-loopback Host, wrong media type, and oversized bodies', async () => {
   const service = { context: async () => null, peers: async () => [], inbox: async () => [], task: async () => null, send: async () => ({}), reply: async () => ({}) }
   await withServer(service, async base => {

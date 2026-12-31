@@ -9,7 +9,7 @@ import path from 'node:path'
 import {
   BRIDGE, CONFIG_DIR, log, sleep, loadEnv, loadState, saveState, saveStateNow, takeStateWriteStats,
   resolveClaudePid, resolveAgentPid, pidAlive, gitInfo, gitStatusText, gitBranch, channelName,
-  tmuxSendCommand, tmuxAlive, tmuxKill, tmuxCapture, tmuxInterrupt, tmuxPaste,
+  tmuxSendCommand, tmuxAlive, tmuxKill, tmuxCapture, tmuxCaptureStyled, tmuxInterrupt, tmuxPaste,
   spawnSession, clearKillOnClose, execFile, availableModels, tmuxTitle, safeAccount,
   tmuxClientPids, openTmuxTerminal, closeTmuxTerminal,
   createInjectedTextCache,
@@ -96,6 +96,10 @@ import { createTerminalControl } from './terminal-control.mjs'
 import { handleTerminalHttp } from './terminal-http.mjs'
 import { createAccountPoolRuntime } from './account-pool-runtime.mjs'
 import { createTeamAccountMoves, teamAccountMoveTarget } from './team-account-moves.mjs'
+import { createTeamCompactions } from './team-compactions.mjs'
+import {
+  claudeInputState, claudePaneBusy, compactCommand, createCompactionScanner, waitForClaudeCompaction,
+} from './claude-compaction.mjs'
 import { accountDetailsPointer, handoverStartNotice, spawnNotice, subscriptionSwitchNotice, usageLimitPauseNotice } from './account-notices.mjs'
 import { handleAccountPoolHttp } from './account-pool-http.mjs'
 import { readAccountIdentity, readAccountQuota, verifyClaudeLaunchIdentity } from './account-telemetry.mjs'
@@ -464,22 +468,28 @@ const teamAccountMoves = createTeamAccountMoves({
   state, enabled: accountPools.enforcing && process.env.CCS_TEAM_ACCOUNT_MOVES === '1', // manual or auto pools only
   ownerSwitch: (session, selector, options) => accountPools.ownerSwitch(session, selector, options),
   preview: (session, selector) => accountPools.preview(session, selector),
-  resolveTarget: (team, coordinator, { to, self }) => {
-    const channel = self ? coordinator.channel : resolveTeamPeer(state, team.id, to).channel
-    const found = teamAccountMoveSession(team, channel)
-    if (!found.session) throw new TeamError('target_authority_lost', `That session cannot move: ${found.reason}.`, 409)
-    return { channel, alias: team.members?.[channel]?.alias || 'coordinator', session: found.session }
-  },
-  currentTarget: (record, channel) => {
-    let team
-    try { team = teamById(state, record.teamId) } catch { return { reason: 'its team was closed' } }
-    if (team.coordinatorChannel !== record.coordinatorChannel) return { reason: 'the team has another coordinator' }
-    return teamAccountMoveSession(team, channel)
-  },
+  resolveTarget: (team, coordinator, target) => resolveTeamActionTarget(team, coordinator, target, 'move'),
+  currentTarget: (record, channel) => currentTeamActionTarget(record, channel),
   notifyOwner: message => {
     if (!state.control) throw new Error('no_control_channel')
     return post(state.control, message)
   },
+  save: () => saveStateNow(state),
+  log: (...args) => log(...args),
+})
+// A coordinator may also have the bridge compact the conversation of a Claude
+// session of the team it coordinates, its own included: `/compact`, typed at
+// that session's next safe boundary. On unless CCS_TEAM_COMPACTIONS=0.
+const teamCompactions = createTeamCompactions({
+  state, enabled: process.env.CCS_TEAM_COMPACTIONS !== '0',
+  resolveTarget: (team, coordinator, target) => resolveTeamActionTarget(team, coordinator, target, 'be compacted'),
+  currentTarget: (record, channel) => currentTeamActionTarget(record, channel),
+  supported: session => providerOf(session) === 'claude',
+  validate: compactCommand,
+  blockReason: session => teamCompactionBlockReason(session),
+  compact: (session, record, options) => compactClaudeSession(session, record, options),
+  inspect: record => inspectClaudeCompaction(record),
+  notify: (channel, message) => post(channel, message),
   save: () => saveStateNow(state),
   log: (...args) => log(...args),
 })
@@ -2390,7 +2400,7 @@ function liveSessionInputRecoveryBlocked(session) {
   return Boolean(qforms.has(session.id) || hasPendingPerm(session) || activeTransition(session.channel) ||
     switchingSids.has(session.id) || internalTurns.has(session.id) || session.teamActiveTaskId ||
     session.codexTurnStartedAt || session.piTurnStartedAt || pollers.has(session.id) ||
-    codexPollers.has(session.id) || piPollers.has(session.id))
+    codexPollers.has(session.id) || piPollers.has(session.id) || teamCompactions.busy(session))
 }
 
 async function recoverLiveSessionInputQueue(session) {
@@ -2928,6 +2938,8 @@ async function processHook(body, ppid, tmux, flags, account, requestedProvider =
   }
 
   if (ev === 'SessionStart') {
+    // Claude's /compact ends with a SessionStart for the same session.
+    if (body.source === 'compact') claudeCompactionSignals.get(sid)?.see()
     restarting.delete(sid) // a resumed /sab-update session is up; re-enable the "ended" notice
     resurrectInFlight.delete(sid) // the wake completed; future resurrects are legitimate
     if (session.tmux) clearKillOnClose(session.tmux)
@@ -3663,6 +3675,7 @@ function switchBlockReason(session, channel, { allowCurrentTransition = false } 
   if (qforms.has(session.id)) return 'Answer or dismiss the open question before switching providers.'
   if (hasPendingPerm(session)) return 'Resolve the open permission request before switching providers.'
   if (internalTurns.has(session.id)) return 'The bridge is already running a private maintenance turn.'
+  if (teamCompactions.busy(session)) return 'Wait for the bridge to finish compacting this conversation before switching providers.'
   return null
 }
 
@@ -4169,6 +4182,7 @@ function bulkUpdateContext() {
     wakingSessionIds: new Set(resurrectInFlight.keys()),
     pausedSessionIds: new Set(Object.values(state.sessions || {}).filter(s => s.usageLimitPause && s.pid && pidAlive(s.pid) &&
       holdsUsageLimitWork(s, { automationOwned: ownsAutomationRecord(s) })).map(s => s.id)),
+    compactingSessionIds: teamCompactions.sessionIds(),
     conversationMissing: claudeConversationGone,
   }
 }
@@ -5152,6 +5166,7 @@ function teamTargetBusyReasons(session) {
   if (activeTransition(session.channel) || switchingSids.has(session.id)) reasons.push('provider switch')
   if (updatingSessions.has(session.id) || restarting.has(session.id) || resurrectInFlight.has(session.id)) reasons.push('maintenance')
   if (internalTurns.has(session.id)) reasons.push('private turn')
+  if (teamCompactions.busy(session)) reasons.push('compaction')
   if (['active', 'paused'].includes(session.managed?.status)) reasons.push('managed Pi run')
   if (session.piRouting?.status === 'routing') reasons.push('Pi routing')
   if (automationSetupPending(state, session.channel)) reasons.push('automation setup')
@@ -5384,7 +5399,7 @@ function standingTargetIdle(target, task, fence = null) {
     !target.codexTurnStartedAt && !target.piTurnStartedAt && !pollers.has(target.id) &&
     !codexPollers.has(target.id) && !piPollers.has(target.id) && !internalTurns.has(target.id) &&
     !switchingSids.has(target.id) && !activeTransition(target.channel) && !restarting.has(target.id) &&
-    !resurrectInFlight.has(target.id) &&
+    !resurrectInFlight.has(target.id) && !teamCompactions.busy(target) &&
     // A managed Pi run, even paused, rejects ordinary prompts.
     !['active', 'paused'].includes(target.managed?.status) && target.piRouting?.status !== 'routing')
 }
@@ -6488,6 +6503,22 @@ function teamAccountMoveSession(team, channel) {
   } })
 }
 
+// The session a coordinator's account move or compaction acts on: a worker of
+// the team it coordinates (--to) or its own (--self).
+function resolveTeamActionTarget(team, coordinator, { to, self }, verb) {
+  const channel = self ? coordinator.channel : resolveTeamPeer(state, team.id, to).channel
+  const found = teamAccountMoveSession(team, channel)
+  if (!found.session) throw new TeamError('target_authority_lost', `That session cannot ${verb}: ${found.reason}.`, 409)
+  return { channel, alias: team.members?.[channel]?.alias || 'coordinator', session: found.session }
+}
+
+function currentTeamActionTarget(record, channel) {
+  let team
+  try { team = teamById(state, record.teamId) } catch { return { reason: 'its team was closed' } }
+  if (team.coordinatorChannel !== record.coordinatorChannel) return { reason: 'the team has another coordinator' }
+  return teamAccountMoveSession(team, channel)
+}
+
 function requireCoordinatedTeam(session, selector = null) {
   const team = coordinatedTeamForChannel(state, session.channel)
   if (!team) throw new TeamError('task_control_not_allowed', 'Only a team coordinator may do that.', 403)
@@ -7028,6 +7059,23 @@ const teamService = {
     requireTeamCallerContext(session)
     return teamAccountMoves.status(requireCoordinatedTeam(session, request.team))
   },
+  // A compaction, like an account move, is a control with its own receipt; the
+  // bridge types `/compact` at the session's next safe boundary.
+  async compact(caller, request) {
+    const session = await resolveTeamCaller(caller)
+    requireTeamCallerContext(session)
+    const team = requireCoordinatedTeam(session, request.team)
+    assertCoordinatorTaskControl(session, coordinatorAuthority(team))
+    const compaction = await teamCompactions.request({ team, coordinator: session, to: request.to ?? null,
+      self: request.self === true, instructions: request.instructions ?? '', requestId: request.requestId ?? null })
+    setImmediate(() => teamCompactions.run().catch(error => log('team compactions failed', String(error?.message || error))))
+    return { compaction }
+  },
+  async compactions(caller, request) {
+    const session = await resolveTeamCaller(caller)
+    requireTeamCallerContext(session)
+    return teamCompactions.status(requireCoordinatedTeam(session, request.team))
+  },
   async tree(caller) {
     const session = await resolveTeamCaller(caller)
     requireTeamCallerContext(session)
@@ -7486,6 +7534,86 @@ function accountPoolBlockReason(session, reserved = false, taskMaintenance = nul
   return automationSetupBlockReason(state.automations, session) ||
     bulkUpdateBlockReason(subject, { ...context, automations: {} }) ||
     (!(session.pid && pidAlive(session.pid)) ? 'provider is dormant' : null)
+}
+
+// Why the bridge cannot compact a session right now: the safe boundary of an
+// account move, plus anything that could reach its input box while Claude
+// summarizes. Its own compaction does not count.
+function teamCompactionBlockReason(session) {
+  if (!(session.pid && pidAlive(session.pid)) || !session.tmux) return 'its session is not running'
+  try { accountPools.assertInputAllowed(session) } catch { return 'account policy or an interrupted handover' }
+  const context = bulkUpdateContext()
+  context.compactingSessionIds.delete(session.id)
+  if (Object.values(state.teamTasks || {}).some(task => task.targetSessionId === session.id &&
+      (task.messages || []).some(message => teamMessageDeliveries.has(message.id)))) return 'team message delivery in progress'
+  return automationSetupBlockReason(state.automations, session) ||
+    bulkUpdateBlockReason(session, { ...context, automations: {} }) ||
+    (pendingBySid.get(session.id)?.length ? 'queued input' : null) ||
+    (session.teamInputReservation ? 'input reserved' : null) ||
+    (session.usageLimitPause ? 'turn paused at a usage limit' : null) ||
+    (switchingSids.has(session.id) ? 'account switch in progress' : null)
+}
+
+// sid → the SessionStart(compact) waiter of a compaction the bridge typed.
+const claudeCompactionSignals = new Map()
+
+// Types `/compact` into an idle Claude session and waits for Claude to finish.
+// Whatever turns up before the command is typed returns `hold`: the request
+// keeps waiting and nothing was changed.
+async function compactClaudeSession(session, record, { started }) {
+  const expected = { id: session.id, channel: session.channel, pid: session.pid, tmux: session.tmux }
+  const current = () => session.id === expected.id && session.channel === expected.channel &&
+    session.pid === expected.pid && session.tmux === expected.tmux &&
+    state.sessions?.[expected.id] === session && state.channels?.[expected.channel] === expected.id
+  const hold = reason => ({ status: 'hold', reason })
+  if (providerOf(session) !== 'claude') return hold('it is not a Claude session')
+  if (!expected.tmux || !(await tmuxAlive(expected.tmux)) ||
+      !(await validProviderRootClaim(expected.pid, expected.tmux, 'claude'))) return hold('its terminal is not ready')
+  const [pane, styled] = await Promise.all([tmuxCapture(expected.tmux), tmuxCaptureStyled(expected.tmux)])
+  if (claudePaneBusy(pane)) return hold('turn in progress')
+  if (questionFormFromPane(pane) || claudeUsageLimitSurface(pane)) return hold('its terminal shows a question')
+  const input = claudeInputState(styled)
+  if (input.state === 'draft') return hold('text is typed in its terminal')
+  if (input.state !== 'empty') return hold('its prompt is not showing')
+  // Everything the queue checked must still hold after the awaits above.
+  const blocked = current() ? teamCompactionBlockReason(session) : 'its session changed'
+  if (blocked) return hold(blocked)
+  const command = compactCommand(record.instructions)
+  let transcriptOffset = 0
+  try { transcriptOffset = fs.statSync(session.transcript).size } catch {}
+  const scanner = createCompactionScanner(session.transcript, transcriptOffset)
+  const signal = { seen: false, see() { this.seen = true } }
+  claudeCompactionSignals.set(expected.id, signal)
+  try {
+    started({ transcriptOffset })
+    await tmuxSendCommand(expected.tmux, command)
+    // An Enter that did not submit must not leave the command in the input box,
+    // where the next input would be appended to it.
+    await sleep(1500)
+    const left = claudeInputState(await tmuxCaptureStyled(expected.tmux))
+    if (!signal.seen && left.state === 'draft' && left.text.startsWith('/compact') && command.startsWith(left.text)) {
+      await execFile('tmux', ['send-keys', '-t', expected.tmux, ...Array([...command].length).fill('BSpace')]).catch(() => {})
+      return { status: 'failed', reason: 'Claude did not take the command' }
+    }
+    return await waitForClaudeCompaction({
+      scan: () => scanner.scan(),
+      signalled: () => signal.seen,
+      alive: async () => current() && pidAlive(expected.pid) && await tmuxAlive(expected.tmux),
+      capture: () => tmuxCapture(expected.tmux),
+      questionShown: shown => Boolean(questionFormFromPane(shown)),
+      sleep,
+    })
+  } finally {
+    if (claudeCompactionSignals.get(expected.id) === signal) claudeCompactionSignals.delete(expected.id)
+  }
+}
+
+// The figures of a compaction typed before the bridge restarted, if Claude
+// finished it meanwhile.
+function inspectClaudeCompaction(record) {
+  const session = state.sessions?.[record.sessionId]
+  if (!session?.transcript || !Number.isSafeInteger(record.transcriptOffset)) return null
+  return createCompactionScanner(session.transcript, record.transcriptOffset).scan()
 }
 
 // A usage limit waives only the protections that exist for the held work
@@ -10538,6 +10666,10 @@ startEventLoopWatch({ log, takeWriteStats: takeStateWriteStats })
       setInterval(() => teamAccountMoves.run().catch(error =>
         log('team account moves failed', String(error?.message || error))), 15000).unref?.()
     }
+  }
+  if (teamCompactions.enabled) {
+    setInterval(() => teamCompactions.run().catch(error =>
+      log('team compactions failed', String(error?.message || error))), 15000).unref?.()
   }
   selfUpdate('boot').catch(e => log('self-update error', String(e)))
 })().catch(e => { log('BOOT FAILED', e); process.exit(1) })

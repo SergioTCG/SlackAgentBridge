@@ -15,6 +15,7 @@ export function bulkUpdateBlockReason(session, {
   restartingSessionIds = new Set(),
   wakingSessionIds = new Set(),
   pausedSessionIds = new Set(),
+  compactingSessionIds = new Set(),
   automations = {},
   conversationMissing = () => false,
 } = {}) {
@@ -27,6 +28,8 @@ export function bulkUpdateBlockReason(session, {
   if (internalSessionIds.has(session.id)) return 'private maintenance turn in progress'
   if (restartingSessionIds.has(session.id) || wakingSessionIds.has(session.id)) return 'session already restarting'
   if (busySessionIds.has(session.id) || session.codexTurnStartedAt || session.piTurnStartedAt) return 'turn in progress'
+  // Claude summarizes with no turn the bridge can see; a restart would lose it.
+  if (compactingSessionIds.has(session.id)) return 'compaction in progress'
   // A held turn a usage limit paused is still that session's turn: the
   // handover or the reset resumes it, and a restart would lose it.
   if (pausedSessionIds.has(session.id)) return 'turn paused at a usage limit'

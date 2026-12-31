@@ -296,6 +296,46 @@ session takes the account at its next resume), `unchanged`, `expired` or
 `failed`. A switch rejected before teardown is tried again after ten minutes,
 at most three times. A switch that may not have resumed is never repeated.
 
+### Compacting a session's conversation
+
+A coordinator can have SAB compact the conversation of a Claude session of the
+team it coordinates, or its own. SAB types Claude Code's `/compact` into that
+session's terminal, and Claude replaces the conversation with a summary of it.
+The session keeps its model, effort, account and task, and its transcript stays
+on disk. Every turn re-reads the whole conversation, so a compacted session
+costs less per turn.
+
+```bash
+sab team compact --to WORKER_ALIAS
+sab team compact --to WORKER_ALIAS --instructions 'Keep the open review items.'
+sab team compact --self
+sab team compactions --json
+```
+
+Only an authorized coordinator turn may ask, as for task control.
+`--instructions` goes to `/compact` as what the summary should keep: one line
+of at most 500 characters, with no control characters and no `@`. SAB types the
+command at the session's next safe boundary, under the rules of an account
+move, and only while its terminal shows Claude idle at an empty prompt. A turn,
+delegated task, question, permission, queued input, message delivery, switch or
+restart in progress holds it back, and so does text typed into the input box. A
+standing task does not. A coordinator can therefore queue its own compaction
+from inside its turn, and it happens after that turn ends. A request lapses
+after six hours, and a newer request for the same session replaces a waiting
+one. Codex and Pi sessions are refused.
+
+While Claude summarizes, SAB fences the session: it dispatches no task and
+delivers no coordinator message to it, and it does not restart, move or switch
+it. Anything that reaches Claude meanwhile waits in Claude's own queue until
+the summary is done. SAB knows the compaction ended from Claude's own signals:
+the `compact` session start and the compaction record in the transcript. It
+posts the outcome in the session's channel and in the coordinator's, with the
+conversation's size before and after when Claude recorded it. A compaction that
+fails, or has not finished after 30 minutes, is reported and never typed again.
+`sab team compactions` lists the team's requests: `pending` with the reason it
+waits, `compacting`, `compacted`, `failed`, `uncertain` or `expired`. The owner
+turns the command off with `CCS_TEAM_COMPACTIONS=0`.
+
 For a standing task, SAB itself wakes the dormant worker once per pending
 coordinator follow-up, so a sub-team coordinator stays reachable. Exclusive
 tasks keep their historical behaviour: only the owner or an explicit `sab team
@@ -421,6 +461,7 @@ sab team mode active
 sab team schedule --every 15m --note 'Check CI'
 sab team wake --to WORKER_ALIAS
 sab team move-account --to WORKER_ALIAS --account ACCOUNT
+sab team compact --to WORKER_ALIAS
 sab team tree --json
 sab team send-file --to WORKER_ALIAS --message 'Inspect these.' -- report.pdf
 sab team send-file --task TASK_ID --message 'Interim artifact.' -- result.json

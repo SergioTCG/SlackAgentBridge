@@ -218,6 +218,12 @@ export async function tmuxCapture(tname) {
   try { return (await execFile('tmux', ['capture-pane', '-t', tname, '-p'])).stdout } catch { return '' }
 }
 
+// The visible pane with its colours, as SGR escape sequences: what tells text
+// someone typed from a provider's dimmed placeholder.
+export async function tmuxCaptureStyled(tname) {
+  try { return (await execFile('tmux', ['capture-pane', '-t', tname, '-p', '-e'])).stdout } catch { return '' }
+}
+
 // Remove pre-v2 client-detached hooks from adopted sessions. In v2 a terminal
 // is only a viewport: detaching it must never terminate tmux or the provider.
 export async function clearKillOnClose(tname) {

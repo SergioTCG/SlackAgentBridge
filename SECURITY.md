@@ -412,6 +412,13 @@ Slack when its scope or progress is no longer appropriate.
   bounded: at most eight per team, 5-minute to 24-hour intervals, a 30-day
   lifetime, none while draining, and all removed by `/sab-team manual`. A note
   is quoted and labelled as coordinator-written in the wake prompt.
+- `sab team compact` makes SAB type one fixed command, `/compact` with optional
+  instructions, into the terminal of a Claude session of the caller's own team
+  or its own, and only while that session is idle at an empty prompt. The
+  instructions are one line of at most 500 characters with no control
+  characters and no `@`, so they cannot act on the terminal or open Claude's
+  file picker. If Claude does not take the command, SAB deletes exactly what it
+  typed. A compaction is never typed twice.
 - `sab team wake` resumes a dormant worker only for an active task of the
   caller's own team (bound work only while draining), at a bounded rate. It
   never resurrects a session without such a task. No agent, automatic or

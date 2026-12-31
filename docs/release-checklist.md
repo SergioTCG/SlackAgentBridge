@@ -196,6 +196,10 @@
       `--self` moves the coordinator after its own turn. Each request and
       outcome appears in the control channel; without the setting the command
       is refused.
+- [ ] `sab team compact --to ALIAS` from a coordinator turn types `/compact`
+      into an idle Claude worker once its turn ends and posts the outcome in
+      both channels; `--self` compacts the coordinator after its own turn. A
+      worker with text in its input box waits, and a Codex worker is refused.
 - [ ] `sab team tree --json` from main and the epic, and `/sab-team tree` from
       the control channel, show the hierarchy with no raw channel IDs in JSON.
 - [ ] Restart while the epic holds its standing task, both idle and mid-turn.

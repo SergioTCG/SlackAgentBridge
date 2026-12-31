@@ -231,6 +231,73 @@ test("a coordinator's account move is opt-in, needs an authorized coordinator tu
   assert.match(daemon, /if \(teamAccountMoves\.enabled\) \{\n\s+setInterval\(\(\) => teamAccountMoves\.run\(\)/)
 })
 
+test("a coordinator's compaction needs an authorized coordinator turn and fences its session wherever input could reach it", () => {
+  assert.match(daemon, /enabled: process\.env\.CCS_TEAM_COMPACTIONS !== '0',/)
+  const compact = /async compact\(caller, request\) \{([\s\S]*?)\n {2}\},/.exec(daemon)?.[1] || ''
+  const authority = compact.indexOf('assertCoordinatorTaskControl(session, coordinatorAuthority(team))')
+  assert.ok(compact.includes('requireCoordinatedTeam(session, request.team)'))
+  assert.ok(authority > 0 && authority < compact.indexOf('teamCompactions.request('), 'authority is checked before anything is recorded')
+  // Claude's SessionStart(compact) for the same session is its completion signal.
+  assert.match(daemon, /if \(body\.source === 'compact'\) claudeCompactionSignals\.get\(sid\)\?\.see\(\)/)
+  // Restarts, account moves and usage-limit handovers ask bulkUpdateBlockReason;
+  // task dispatch, standing messages, input recovery and provider switches ask directly.
+  assert.match(daemon, /compactingSessionIds: teamCompactions\.sessionIds\(\),/)
+  for (const name of ['teamTargetBusyReasons', 'standingTargetIdle', 'liveSessionInputRecoveryBlocked', 'switchBlockReason']) {
+    const source = new RegExp(`\\nfunction ${name}\\([\\s\\S]*?\\n\\}\\n`).exec(daemon)?.[0] || ''
+    assert.match(source, /teamCompactions\.busy\((session|target)\)/, name)
+  }
+  assert.match(daemon, /if \(teamCompactions\.enabled\) \{\n\s+setInterval\(\(\) => teamCompactions\.run\(\)/)
+})
+
+test('a compaction waits for an account move\'s safe boundary and for anything that could reach the input box', () => {
+  const source = /\nfunction teamCompactionBlockReason\([\s\S]*?\n\}\n/.exec(daemon)?.[0] || ''
+  assert.ok(source)
+  const idle = () => ({ busySessionIds: new Set(), questionSessionIds: new Set(), pendingPermissionChannels: new Set(),
+    transitionChannels: new Set(), internalSessionIds: new Set(), restartingSessionIds: new Set(), wakingSessionIds: new Set(),
+    pausedSessionIds: new Set(), compactingSessionIds: new Set(['worker']) })
+  let context = idle
+  let inputAllowed = true
+  const automations = {}
+  const teamTasks = {}
+  const deps = { automationSetupBlockReason, bulkUpdateBlockReason, pidAlive: pid => pid === 4242,
+    accountPools: { assertInputAllowed: () => { if (!inputAllowed) throw new Error('account_policy') } },
+    bulkUpdateContext: () => context(), state: { automations, teamTasks }, teamMessageDeliveries: new Map(),
+    pendingBySid: new Map(), switchingSids: new Set() }
+  const teamCompactionBlockReason = new Function('deps', `const { ${Object.keys(deps).join(', ')} } = deps\n${source}\nreturn teamCompactionBlockReason`)(deps)
+  const session = { id: 'worker', channel: 'CWORK', tmux: 'sab-res-worker', pid: 4242 }
+  assert.equal(teamCompactionBlockReason(session), null, 'its own compaction does not block it')
+  assert.equal(teamCompactionBlockReason({ ...session, pid: 1 }), 'its session is not running')
+  assert.equal(teamCompactionBlockReason({ ...session, tmux: null }), 'its session is not running')
+  assert.equal(teamCompactionBlockReason({ ...session, teamActiveTaskId: 'task_one' }), 'delegated team task in progress')
+  assert.equal(teamCompactionBlockReason({ ...session, teamStandingTaskId: 'task_two' }), null, 'a standing task does not block it')
+  assert.equal(teamCompactionBlockReason({ ...session, teamInputReservation: { source: 'provider' } }), 'input reserved')
+  assert.equal(teamCompactionBlockReason({ ...session, usageLimitPause: { at: 1 } }), 'turn paused at a usage limit')
+  context = () => ({ ...idle(), busySessionIds: new Set(['worker']) })
+  assert.equal(teamCompactionBlockReason(session), 'turn in progress')
+  context = () => ({ ...idle(), questionSessionIds: new Set(['worker']) })
+  assert.equal(teamCompactionBlockReason(session), 'question awaiting an answer')
+  context = idle
+  deps.pendingBySid.set('worker', ['queued'])
+  assert.equal(teamCompactionBlockReason(session), 'queued input')
+  deps.pendingBySid.clear()
+  deps.switchingSids.add('worker')
+  assert.equal(teamCompactionBlockReason(session), 'account switch in progress')
+  deps.switchingSids.clear()
+  teamTasks.task_two = { targetSessionId: 'worker', messages: [{ id: 'message_one' }] }
+  deps.teamMessageDeliveries.set('message_one', Promise.resolve())
+  assert.equal(teamCompactionBlockReason(session), 'team message delivery in progress')
+  deps.teamMessageDeliveries.clear()
+  inputAllowed = false
+  assert.equal(teamCompactionBlockReason(session), 'account policy or an interrupted handover')
+  inputAllowed = true
+  automations.key = { status: 'active', sessionId: 'worker', channelId: 'CWORK', tmux: 'sab-res-worker', initialPrompt: 'Start the work.',
+    prompt: { status: 'pending' }, collaborators: [], stop: { requestedAt: null } }
+  assert.equal(teamCompactionBlockReason(session), 'automation setup in progress')
+  automations.key.prompt = { status: 'team_task' }
+  automations.key.initialPrompt = ''
+  assert.equal(teamCompactionBlockReason(session), null, 'a fully set-up automation does not block it')
+})
+
 test('interactive actions are owner-only and revalidate exact authoritative bindings', () => {
   const handler = /async function handleSocketInteractive\(\{ body \}\) \{([\s\S]*?)\n\}\n\nconst socketCoordinator/.exec(daemon)?.[1] || ''
   assert.match(handler, /body\?\.user\?\.id !== USER/)
