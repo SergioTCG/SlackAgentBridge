@@ -39,6 +39,18 @@ Notable changes to this project. Format based on
   owner's switch still moves it, and so does a usage-limit handover, which
   names the stopped jobs to the agent.
 
+### Fixed
+
+- An account whose only login is the Mac's own Claude login no longer drops out
+  of the pool once that login sits unused. SAB now renews it through Claude
+  itself, the same way as an inactive profile, once no session runs on it.
+  Until now SAB left it to the sessions running on it. So once they had all
+  moved to other accounts, the account read `credential-unavailable` as soon as
+  its eight-hour access token expired, and no session could move onto it again,
+  not even after its usage reset. A Mac login that a session runs on is still
+  left to that session. A login Claude emptied after a refused renewal is never
+  renewed and reads `needs-login` until the owner's `claude auth login`.
+
 ### Security
 
 - `ws` is updated to 8.23.4, past four denial-of-service advisories. 8.23.2

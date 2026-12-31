@@ -270,3 +270,51 @@ test("a login Claude emptied after a refused renewal reads needs-login: a profil
     assert.equal((await readAccountQuota(claude, options)).status, 'credential-unavailable')
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })
+
+test("a reading renews the Mac's own login through Claude once no session runs on it, and leaves it to a running one", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sab-telemetry-native-renewal-'))
+  try {
+    const nativeHome = path.join(root, '.claude'); fs.mkdirSync(nativeHome)
+    const store = login => fs.writeFileSync(path.join(nativeHome, '.credentials.json'), JSON.stringify({ claudeAiOauth: login }), { mode: 0o600 })
+    store({ accessToken: `OLD-${token}`, refreshToken: `ROTATING-${token}`, expiresAt: now - 1000 })
+    const runs = [], asked = [], authorizations = []
+    let inactive = false
+    // A fake `claude` that saves a renewed login as soon as it starts.
+    const spawnClaude = (command, args, options) => {
+      const child = new EventEmitter()
+      runs.push({ command, args, options })
+      child.stdin = { end: () => setImmediate(() => child.emit('exit', 0, null)), on: () => {} }
+      child.kill = () => true
+      setImmediate(() => { child.emit('spawn'); store({ accessToken: `NEW-${token}`, refreshToken: `NEXT-${token}`, expiresAt: now + 8 * 3600000 }) })
+      return child
+    }
+    const options = { configDir: root, now: () => now, env: { HOME: root, USER: 'fixture', PATH: '/usr/bin:/bin' },
+      execCredential: async () => { throw new Error('no keychain item') },
+      isProfileInactive: async (provider, profile) => { asked.push([provider, profile]); return inactive }, spawnClaude,
+      fetchImpl: async (url, request) => {
+        authorizations.push(request.headers.Authorization)
+        return url.endsWith('/profile') ? json({ email: claude.email, organization: { uuid: 'org-one' } }) : json(usage)
+      } }
+    // A session runs on it: the reading leaves the login to that session.
+    const busy = await readAccountQuota(claude, options)
+    assert.equal(busy.status, 'credential-unavailable')
+    assert.deepEqual(asked, [['claude', null]])
+    assert.equal(runs.length, 0)
+    assert.equal(authorizations.length, 0)
+    // No session runs on it: Claude renews it, and the reading uses the new login.
+    inactive = true
+    const read = await readAccountQuota(claude, options)
+    assert.equal(read.status, 'observed')
+    assert.equal(runs.length, 1)
+    assert.equal(runs[0].command, 'claude')
+    assert.equal(runs[0].options.cwd, nativeHome)
+    assert.equal(runs[0].options.env.CLAUDE_CONFIG_DIR, undefined)
+    assert.deepEqual(authorizations, [`Bearer NEW-${token}`, `Bearer NEW-${token}`])
+    assert.doesNotMatch(JSON.stringify([busy, read]), /PRIVATE-TEST/)
+    // A login Claude emptied is not renewed: it needs the owner's sign-in.
+    store({ accessToken: '', refreshToken: '', expiresAt: 0 })
+    assert.deepEqual(await readAccountQuota(claude, options),
+      { provider: 'claude', observedAt: now, status: 'needs-login', windows: [], reason: 'rejected' })
+    assert.equal(runs.length, 1)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})

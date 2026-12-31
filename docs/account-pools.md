@@ -407,9 +407,11 @@ Claude profiles use their exact native config directory and directory-keyed
 Keychain entry/private file. Ordinary Codex probes use account RPC in a temporary
 ephemeral-storage process, with access-token-only input and no refresh token.
 An isolated inactive profile may instead refresh through its native provider
-under an exclusive lease. Default machine credentials and active profiles are
-never refreshed by SAB. Unknown or expired credentials do not become eligible
-just because a usage window reset.
+under an exclusive lease. The Mac's own Claude login is renewed through Claude
+the same way once no session runs on it (see below). Active profiles, a Mac
+login that a session runs on, and the default Codex login are never refreshed
+by SAB. Unknown or expired credentials do not become eligible just because a
+usage window reset.
 
 Polling is serialized across accounts, deduplicated per account, and ordinarily
 every five minutes with jitter. Failed reads back off to one hour. Reset time
@@ -749,6 +751,21 @@ it. No prompt is sent, so nothing reaches the model. SAB watches the stored
 login for up to a minute, then closes Claude's input. A login Claude saved
 while it was stopping still counts as renewed.
 
+The Mac's own Claude login, Claude's default with no config directory, is
+renewed the same way once its access token has expired and no session runs on
+it: no session without an account of its own is alive, and no launch check is
+using it. Claude then starts in `~/.claude` with no `CLAUDE_CONFIG_DIR`. Before
+this, SAB left that login to the sessions running on it. An account whose only
+credential it was therefore read `credential-unavailable` once its eight-hour
+access token expired with all of its sessions moved away, and no session could
+move onto it again, not even after its usage reset. Claude's own lock also
+covers a Claude the owner runs outside the bridge, which SAB cannot see. This
+login has no lease: the owner signs it in again outside SAB, with
+`claude auth login`, so a kept lease could never be released. A refused renewal
+leaves a login Claude emptied, and SAB never renews an emptied login, so it
+reads `needs-login` until that sign-in. An unconfirmed renewal is tried again
+at the next reading.
+
 SAB no longer renews through `claude auth login` with
 `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`. That path asks for a long-lived token, and the
 login it saves cannot be renewed again, so it renewed a profile exactly once. The
@@ -788,8 +805,8 @@ Any of these makes the account read `needs-login`, and launches on the
 profile refuse. So does a 401 from Claude's API, for any kind of Claude
 credential. So does a Claude login that Claude itself emptied: Claude empties a
 stored login once the provider refuses to renew it, whether SAB or a running
-session asked. That covers profiles in use, which SAB never renews, and the
-Mac's own login. A login whose refresh token has reached its fixed expiry,
+session asked. That covers logins in use, which SAB never renews, and the
+Mac's own login, which has no lease. A login whose refresh token has reached its fixed expiry,
 about a month after its sign-in, ends this way.
 - The control channel gets one notice per episode, naming
   `sab account login-claude PROFILE` or `sab account login-codex PROFILE` when

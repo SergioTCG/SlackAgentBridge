@@ -9,7 +9,7 @@ import { readPrivateAccountFile } from './account-registry-store.mjs'
 import { normalizeQuotaObservation } from './account-quota.mjs'
 import { readLegacyClaudeToken } from './account-credentials.mjs'
 import { codexProfileHome, claudeProfileHome, accountCredentialReference, withAccountProfileLease, recordProfileLeaseFailure, profileNeedsLogin } from './account-profiles.mjs'
-import { readClaudeOAuth, refreshInactiveClaudeProfile, claudeLoginState } from './account-claude-auth.mjs'
+import { readClaudeOAuth, refreshInactiveClaudeProfile, refreshInactiveNativeClaudeLogin, claudeLoginState } from './account-claude-auth.mjs'
 
 const execute = promisify(execFile)
 const safeCode = code => { throw new Error(code) }
@@ -34,7 +34,7 @@ export function quotaProbeEnvironment(root, env = process.env) {
   }
 }
 
-async function readCredential(account, { configDir, env, execCredential, now, isProfileInactive }) {
+async function readCredential(account, { configDir, env, execCredential, now, isProfileInactive, spawnClaude }) {
   // References are ordered by the validated registry, never by caller-supplied
   // filesystem paths. This reader cannot enroll, rotate, or refresh tokens.
   const ref = accountCredentialReference(account)
@@ -54,7 +54,7 @@ async function readCredential(account, { configDir, env, execCredential, now, is
   if (ref.kind === 'claude-profile') {
     const directory = claudeProfileHome(configDir, ref.profile)
     const oauth = await readClaudeLogin(() => isProfileInactive
-      ? refreshInactiveClaudeProfile({ configDir, profile: ref.profile, isInactive: profile => isProfileInactive('claude', profile), env, execCredential, now })
+      ? refreshInactiveClaudeProfile({ configDir, profile: ref.profile, isInactive: profile => isProfileInactive('claude', profile), env, execCredential, now, spawnClaude })
       : readClaudeOAuth({ directory, env, execCredential }), { directory, env, execCredential })
     if (Number.isFinite(oauth.expiresAt) && oauth.expiresAt <= now()) safeCode('credential_unavailable')
     return { accessToken: oauth.accessToken }
@@ -62,7 +62,11 @@ async function readCredential(account, { configDir, env, execCredential, now, is
   if (env.CLAUDE_CONFIG_DIR || env.CLAUDE_SECURESTORAGE_CONFIG_DIR ||
       ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_PROFILE',
         'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'].some(key => env[key])) safeCode('credential_unavailable')
-  const oauth = await readClaudeLogin(() => readClaudeOAuth({ env, execCredential }), { env, execCredential })
+  // The Mac's own login. A reading renews it, the same way as an inactive
+  // profile, once no session runs on it (`isProfileInactive` with no profile).
+  const oauth = await readClaudeLogin(() => isProfileInactive
+    ? refreshInactiveNativeClaudeLogin({ isInactive: () => isProfileInactive('claude', null), env, execCredential, now, spawnClaude })
+    : readClaudeOAuth({ env, execCredential }), { env, execCredential })
   if (!secretString(oauth?.accessToken) || (Number.isFinite(oauth.expiresAt) && oauth.expiresAt <= now())) safeCode('credential_unavailable')
   return { accessToken: oauth.accessToken }
 }
@@ -167,11 +171,11 @@ export async function probeCodexAccount(credential, { spawnChild = spawn, env = 
 
 export async function readAccountQuota(account, { configDir = path.join(os.homedir(), '.config/ccs'), env = process.env,
   execCredential = execute, fetchImpl = fetch, codexProbe = probeCodexAccount, resolveCredential = null,
-  now = Date.now, isProfileInactive = null,
+  now = Date.now, isProfileInactive = null, spawnClaude,
 } = {}) {
   const failed = status => ({ provider: account.provider, observedAt: now(), status, windows: [] })
   let credential
-  try { credential = await (resolveCredential ? resolveCredential(account) : readCredential(account, { configDir, env, execCredential, now, isProfileInactive })) }
+  try { credential = await (resolveCredential ? resolveCredential(account) : readCredential(account, { configDir, env, execCredential, now, isProfileInactive, spawnClaude })) }
   catch (error) {
     // A failed automatic renewal is not transient: only a new sign-in fixes it.
     if (error?.message === 'account_needs_login') return { ...failed('needs-login'), reason: error.renewalFailure }

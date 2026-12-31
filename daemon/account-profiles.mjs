@@ -201,6 +201,12 @@ export function accountCredentialReference(account) {
   return account.credentials.find(ref => ref.kind === `${account.provider}-profile`) || account.credentials[0]
 }
 
+// Whether a Claude session runs on this login: a profile by name, or the Mac's
+// own login (`profile` null), which runs every session with no account of its own.
+export function sessionOnClaudeLogin(session, profile) {
+  return profile === null ? !session.account : session.account === profile && session.accountKind === 'claude-profile'
+}
+
 export function codexProfileHome(configDir, profile) {
   const directory = profilePath(configDir, profile)
   assertNotLeased(directory)

@@ -266,8 +266,12 @@ test('the daemon wires the launch check, the Mac login reader and the owner limi
   assert.match(between("if (ev === 'SessionEnd') {", 'clearTeamInputReservation(session)'), /delete session\.usageLimitPause/)
   assert.match(declaration('finalizeTurn'), /delete session\.usageLimitPause \/\/ a turn that completed is past any pause before it/)
   assert.match(daemon, /holdsWork: session => holdsUsageLimitWork\(session, \{ automationOwned: ownsAutomationRecord\(session\) \}\),/)
-  assert.match(daemon, /isProfileInactive: async \(provider, profile\) => \{\n\s*if \(provider === 'claude' && probingProfiles\.has\(profile\)\) return false/,
-    'a renewal never runs on a profile a launch check is using')
+  assert.match(daemon, /isProfileInactive: async \(provider, profile\) => \{\n\s*if \(provider === 'claude' && probingProfiles\.has\(profile \?\? MAC_LOGIN\)\) return false/,
+    'a renewal never runs on a login a launch check is using')
+  assert.match(declaration('probeClaudeLaunch'), /const probing = directory \? ref\.profile : MAC_LOGIN\n\s*probingProfiles\.add\(probing\)/,
+    "a launch check of the Mac's own login holds its renewal off too")
+  assert.match(daemon, /providerOf\(candidate\) !== provider \|\| \(provider === 'claude' \? !sessionOnClaudeLogin\(candidate, profile\) : candidate\.account !== profile\)/,
+    "a session with no account of its own runs on the Mac's own login, so it keeps that login's renewal off")
   const boot = between('await recoverProviderSwitches()', 'startAutomationReconciler()')
   assert.ok(boot.indexOf('syncAutomationTmux(s)') > 0 && boot.indexOf('syncAutomationTmux(s)') < boot.indexOf('automationLifecycle.recover()'),
     'records are healed before interrupted stops are recovered')
