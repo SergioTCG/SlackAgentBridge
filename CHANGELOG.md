@@ -39,6 +39,18 @@ Notable changes to this project. Format based on
   owner's switch still moves it, and so does a usage-limit handover, which
   names the stopped jobs to the agent.
 
+### Security
+
+- `ws` is updated to 8.23.4, past four denial-of-service advisories. 8.23.2
+  fixed GHSA-rx28-c24h-x234 (memory exhaustion through retained buffers) and
+  GHSA-w7p6-25gg-jppr (an uncaught exception while parsing frames), which
+  `npm audit` reports as high severity for 8.0.0 to 8.23.1. 8.23.4 fixed
+  GHSA-8862-65x6-997w (decompression that went on past the payload limit) and
+  GHSA-25qv-j4h4-x525 (slow processing of many small chunks). SAB uses `ws` for
+  the node transport, which listens on the loopback interface unless a node is
+  set up with TLS for other machines, and for the Codex event proxy, which only
+  listens there.
+
 ## [2.7.0] — 2026-12-24
 
 ### Added
